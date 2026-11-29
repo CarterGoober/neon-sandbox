@@ -1,0 +1,75 @@
+import type { Arena } from './arena';
+import type { InputFrame, SimEvent, Snapshot } from './types';
+
+/**
+ * Wire contract between the browser client and the Node room server. The
+ * simulation itself lives in src/shared and is imported by both sides, so this
+ * file only carries what crosses the socket: intent in, state and events out.
+ */
+export const PROTOCOL_VERSION = 2;
+
+/** Simulation is fixed at 30 Hz; renders run as fast as the display allows. */
+export const TICK_HZ = 30;
+export const SNAPSHOT_HZ = 20;
+
+export const SCORE_LIMIT = 15;
+export const RECONNECT_GRACE_MS = 20_000;
+export const MAX_NAME_LENGTH = 12;
+
+export interface MatchInfo {
+  roomId: string;
+  playerId: string;
+  team: number;
+  opponent: { name: string };
+  resumed: boolean;
+}
+
+export type ClientMessage =
+  | { t: 'hello'; name: string; token?: string }
+  | { t: 'queue'; name?: string }
+  | { t: 'input'; frame: InputFrame };
+
+export type ServerMessage =
+  | { t: 'welcome'; version: number; token: string; resumed: boolean }
+  | { t: 'queue'; waitedMs: number }
+  | { t: 'match'; info: MatchInfo }
+  | { t: 'snapshot'; snapshot: Snapshot; ack: number; events: SimEvent[] }
+  | { t: 'opponent'; state: 'left' | 'back' }
+  | {
+      t: 'over';
+      winner: number;
+      score: [number, number];
+      reason: 'score' | 'disconnect';
+    }
+  | { t: 'error'; message: string };
+
+/**
+ * Input sequences must be strictly newer than both the last frame we sent and
+ * the last one the server applied. The ack matters after a reconnect: the
+ * server keeps its sequence across the session, so a freshly loaded client
+ * cannot restart at 1 or every frame would be discarded.
+ */
+export function nextSeq(seq: number, lastSeq: number, ack: number): number {
+  return Math.max(seq, lastSeq + 1, ack + 1);
+}
+
+/** Returns null for anything that is not a well-formed client message. */
+export function parseClientMessage(raw: string): ClientMessage | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== 'object') return null;
+  const t = (value as { t?: unknown }).t;
+  if (typeof t !== 'string') return null;
+  switch (t) {
+    case 'hello':
+    case 'queue':
+    case 'input':
+      return value as ClientMessage;
+    default:
+      return null;
+  }
+}
