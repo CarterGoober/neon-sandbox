@@ -1,0 +1,343 @@
+import type { Arena } from '../../shared/arena';
+import { stepMovement } from '../../shared/movement';
+import { add, length, scale, sub, v3 } from '../../shared/math';
+import {
+  PROTOCOL_VERSION,
+  TICK_HZ,
+  nextSeq,
+  type ClientMessage,
+  type MatchInfo,
+  type ServerMessage,
+} from '../../shared/protocol';
+import type { InputFrame, PlayerState, SimEvent, Snapshot, Vec3 } from '../../shared/types';
+import { bracketSnapshots, clonePlayerState, interpolatePlayer } from './interpolation';
+import type { Transport } from './transport';
+
+export interface DuelEvents {
+  onStatus?(text: string): void;
+  onWelcome?(token: string): void;
+  onQueue?(waitedMs: number): void;
+  onMatch?(info: MatchInfo): void;
+  onOver?(result: { winner: number; score: [number, number]; reason: 'score' | 'disconnect' }): void;
+  onOpponent?(state: 'left' | 'back'): void;
+  onError?(message: string): void;
+}
+
+export interface SocketTransportOptions {
+  arena: Arena;
+  name: string;
+  token: string | null;
+  events: DuelEvents;
+}
+
+/** Largest visual error we are willing to smooth; anything bigger snaps. */
+const MAX_SMOOTH_ERROR = 2.5;
+
+/**
+ * Authoritative online transport.
+ *
+ * Input frames are sent at the simulation rate and the local player is predicted
+ * by running the *same* `stepMovement` the server runs. Snapshots carry the last
+ * input sequence the server applied, so the client re-bases on the authoritative
+ * state and replays only the unacknowledged frames. A decaying offset smooths
+ * the remaining error instead of teleporting the camera.
+ *
+ * Damage, kills, respawns and scores are never predicted: they only ever come
+ * from the server, so a tampered client cannot invent a hit.
+ */
+export class SocketTransport implements Transport {
+  readonly mode = 'duel' as const;
+  localId = '';
+
+  private readonly arena: Arena;
+  private ws: WebSocket | null = null;
+  private token: string | null;
+  private name: string;
+  private readonly events: DuelEvents;
+  /** Set when the page asks to queue; flushed once the socket is greeted. */
+  private wantQueue = false;
+
+  private snapshots: Snapshot[] = [];
+  private pendingEvents: SimEvent[] = [];
+  private pending: InputFrame[] = [];
+  private predicted: PlayerState | null = null;
+  private correction: Vec3 = v3();
+  private ack = 0;
+  private clock = 0;
+  private accumulator = 0;
+  /** Highest input sequence handed to the server, so every frame is newer. */
+  private lastSeq = 0;
+  private retryTimer: number | null = null;
+  private disposed = false;
+
+  constructor(options: SocketTransportOptions) {
+    this.arena = options.arena;
+    this.name = options.name;
+    this.token = options.token;
+    this.events = options.events;
+    this.connect();
+  }
+
+  get simTime(): number {
+    return this.predicted ? this.clock : this.latest().time;
+  }
+
+  latest(): Snapshot {
+    return (
+      this.snapshots[this.snapshots.length - 1] ?? {
+        time: 0,
+        tick: 0,
+        players: [],
+        score: [0, 0],
+      }
+    );
+  }
+
+  getPlayer(id: string): PlayerState | undefined {
+    return this.latest().players.find((p) => p.id === id);
+  }
+
+  eventLog(): SimEvent[] {
+    const out = this.pendingEvents;
+    this.pendingEvents = [];
+    return out;
+  }
+
+  renderStates(delay = 0.08): PlayerState[] {
+    const latest = this.latest();
+    if (latest.players.length === 0) return [];
+    const bracket = bracketSnapshots(this.snapshots, latest.time - delay);
+    if (!bracket) return [];
+    const { older, newer, t } = bracket;
+
+    const states: PlayerState[] = [];
+    for (const current of latest.players) {
+      if (current.id === this.localId && this.predicted) {
+        states.push({ ...this.predicted, pos: add(this.predicted.pos, this.correction) });
+        continue;
+      }
+      const a = older.players.find((p) => p.id === current.id);
+      const b = newer.players.find((p) => p.id === current.id);
+      states.push(a && b ? interpolatePlayer(a, b, t) : current);
+    }
+    return states;
+  }
+
+  advance(dt: number, sample: () => InputFrame): void {
+    const online = this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+
+    if (this.predicted && online) {
+      this.accumulator = Math.min(this.accumulator + dt, 0.2);
+      const step = 1 / TICK_HZ;
+      let guard = 0;
+      while (this.accumulator >= step && guard < 5) {
+        guard++;
+        this.accumulator -= step;
+        const frame = sample();
+        frame.seq = nextSeq(frame.seq, this.lastSeq, this.ack);
+        this.lastSeq = frame.seq;
+        this.clock += step;
+        this.pending.push(frame);
+        if (this.pending.length > 90) this.pending.shift();
+        stepMovement(this.predicted, frame, this.arena, step, this.clock);
+        this.send({ t: 'input', frame });
+      }
+    }
+
+    // Decay the reconciliation offset so corrections are invisible.
+    const decay = Math.exp(-dt * 13);
+    this.correction = scale(this.correction, decay);
+    if (length(this.correction) < 0.002) this.correction = v3();
+  }
+
+  /**
+   * Pointer lock was lost (Esc, alt-tab). The server keeps the last input it
+   * received, so without this the player would keep walking and firing. One
+   * neutral frame clears movement, sprint and the trigger.
+   */
+  releaseInput(): void {
+    if (!this.predicted) return;
+    this.accumulator = 0;
+    const seq = nextSeq(0, this.lastSeq, this.ack);
+    this.lastSeq = seq;
+    this.send({
+      t: 'input',
+      frame: {
+        seq,
+        forward: 0,
+        right: 0,
+        yaw: this.predicted.yaw,
+        pitch: this.predicted.pitch,
+        sprint: false,
+        jump: false,
+        slide: false,
+        fire: false,
+        reload: false,
+        slot: null,
+      },
+    });
+  }
+
+  /**
+   * Ask to be matched. The page keeps one socket open from load so a refresh can
+   * resume, so queueing reuses it instead of opening a second connection.
+   */
+  queue(name?: string): void {
+    if (name) this.name = name;
+    this.wantQueue = true;
+    this.send({ t: 'queue', name: this.name });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.ws?.close();
+    this.ws = null;
+  }
+
+  private connect(): void {
+    if (this.disposed) return;
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(`${protocol}//${location.host}/ws`);
+    this.ws = socket;
+
+    socket.addEventListener('open', () => {
+      if (this.ws !== socket) return;
+      this.events.onStatus?.('ONLINE');
+      this.send({ t: 'hello', name: this.name, ...(this.token ? { token: this.token } : {}) });
+    });
+
+    socket.addEventListener('message', (event) => {
+      let message: ServerMessage;
+      try {
+        message = JSON.parse(String(event.data)) as ServerMessage;
+      } catch {
+        return;
+      }
+      if (this.ws === socket) this.handle(message);
+    });
+
+    socket.addEventListener('close', () => {
+      if (this.ws !== socket) return;
+      this.ws = null;
+      if (this.disposed) return;
+      this.events.onStatus?.('CONNECTION LOST · RECONNECTING');
+      this.scheduleReconnect();
+    });
+
+    socket.addEventListener('error', () => {
+      // The close event that follows drives the reconnect.
+    });
+  }
+
+  private scheduleReconnect(): void {
+    if (this.disposed || this.retryTimer !== null) return;
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = null;
+      this.connect();
+    }, 1200);
+  }
+
+  private send(message: ClientMessage): void {
+    const socket = this.ws;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify(message));
+  }
+
+  private handle(message: ServerMessage): void {
+    switch (message.t) {
+      case 'welcome':
+        this.token = message.token;
+        this.events.onWelcome?.(message.token);
+        if (message.version !== PROTOCOL_VERSION) {
+          this.events.onError?.('Server protocol mismatch - reload the page.');
+          return;
+        }
+        // A reload only observes here: it resumes a live duel, or waits for the
+        // player to ask for one. Never queue without being asked.
+        if (this.wantQueue) this.send({ t: 'queue', name: this.name });
+        return;
+      case 'queue':
+        this.events.onQueue?.(message.waitedMs);
+        return;
+      case 'match':
+        this.localId = message.info.playerId;
+        this.wantQueue = false;
+        this.predicted = null;
+        this.snapshots = [];
+        this.pending = [];
+        this.pendingEvents = [];
+        this.correction = v3();
+        this.ack = 0;
+        this.events.onMatch?.(message.info);
+        return;
+      case 'snapshot':
+        this.ingest(message);
+        return;
+      case 'opponent':
+        this.events.onOpponent?.(message.state);
+        return;
+      case 'over':
+        this.events.onOver?.({
+          winner: message.winner,
+          score: message.score,
+          reason: message.reason,
+        });
+        return;
+      case 'error':
+        this.events.onError?.(message.message);
+        return;
+      default:
+        return;
+    }
+  }
+
+  private ingest(message: Extract<ServerMessage, { t: 'snapshot' }>): void {
+    const snapshot = message.snapshot;
+    this.snapshots.push(snapshot);
+    if (this.snapshots.length > 40) this.snapshots.shift();
+    if (message.events.length > 0) this.pendingEvents.push(...message.events);
+    this.ack = Math.max(this.ack, message.ack);
+
+    const authoritative = snapshot.players.find((p) => p.id === this.localId);
+    if (!authoritative) {
+      this.predicted = null;
+      return;
+    }
+    this.reconcile(authoritative, snapshot.time);
+  }
+
+  private reconcile(authoritative: PlayerState, serverTime: number): void {
+    this.pending = this.pending.filter((frame) => frame.seq > this.ack);
+
+    const next = clonePlayerState(authoritative);
+    const step = 1 / TICK_HZ;
+    let time = serverTime;
+    for (const frame of this.pending) {
+      time += step;
+      stepMovement(next, frame, this.arena, step, time);
+    }
+    this.clock = time;
+
+    const previous = this.predicted;
+    if (previous && previous.alive && next.alive) {
+      const error = Math.hypot(
+        previous.pos.x - next.pos.x,
+        previous.pos.y - next.pos.y,
+        previous.pos.z - next.pos.z,
+      );
+      if (error > MAX_SMOOTH_ERROR) {
+        this.correction = v3();
+      } else {
+        const offset = add(sub(previous.pos, next.pos), this.correction);
+        const lengthOfError = length(offset);
+        this.correction = lengthOfError > MAX_SMOOTH_ERROR ? scale(offset, MAX_SMOOTH_ERROR / lengthOfError) : offset;
+      }
+    } else {
+      this.correction = v3();
+    }
+
+    this.predicted = next;
+  }
+}
