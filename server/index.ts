@@ -1,0 +1,387 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
+import { WebSocket, WebSocketServer } from 'ws';
+import type { AddressInfo } from 'node:net';
+import { createSandboxArena } from '../src/shared/arena';
+import {
+  MAX_NAME_LENGTH,
+  PROTOCOL_VERSION,
+  parseClientMessage,
+  type ClientMessage,
+  type ServerMessage,
+} from '../src/shared/protocol';
+import type { InputFrame } from '../src/shared/types';
+import { Room, type RoomPeer } from './room';
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+};
+
+interface Session extends RoomPeer {
+  readonly token: string;
+  readonly playerId: string;
+  name: string;
+  ws: WebSocket | null;
+  room: Room | null;
+  queued: boolean;
+  queuedAt: number;
+}
+
+export interface ServerHandle {
+  readonly port: number;
+  close(): Promise<void>;
+}
+
+const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+
+function wrapAngle(value: number): number {
+  const twoPi = Math.PI * 2;
+  let a = value % twoPi;
+  if (a > Math.PI) a -= twoPi;
+  if (a < -Math.PI) a += twoPi;
+  return a;
+}
+
+function cleanName(raw: unknown): string {
+  if (typeof raw !== 'string') return 'PLAYER';
+  const stripped = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, MAX_NAME_LENGTH);
+  return stripped.length > 0 ? stripped : 'PLAYER';
+}
+
+/**
+ * Server-side input validation. The client may send whatever it likes; only a
+ * plausible intent frame survives this. Position, health and hits never arrive
+ * from the client, so they cannot be forged.
+ */
+function sanitizeInput(raw: unknown): InputFrame | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const f = raw as Record<string, unknown>;
+  const num = (v: unknown, fallback: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+
+  // Ordering is enforced against the room's last applied sequence.
+  const seq = num(f.seq, Number.NaN);
+  if (!Number.isInteger(seq)) return null;
+
+  const slotRaw = f.slot;
+  const slot =
+    typeof slotRaw === 'number' && Number.isInteger(slotRaw) && slotRaw >= 0 && slotRaw <= 3
+      ? slotRaw
+      : null;
+
+  return {
+    seq,
+    forward: clamp(num(f.forward, 0), -1, 1),
+    right: clamp(num(f.right, 0), -1, 1),
+    yaw: wrapAngle(num(f.yaw, 0)),
+    pitch: clamp(num(f.pitch, 0), -1.35, 1.35),
+    sprint: f.sprint === true,
+    jump: f.jump === true,
+    slide: f.slide === true,
+    fire: f.fire === true,
+    reload: f.reload === true,
+    slot,
+  };
+}
+
+export function startServer(port = Number(process.env.PORT ?? 8080)): Promise<ServerHandle> {
+  const arena = createSandboxArena();
+  const byToken = new Map<string, Session>();
+  const byPlayer = new Map<string, Session>();
+  const queue: Session[] = [];
+  const rooms = new Map<string, Room>();
+
+  const send = (ws: WebSocket | null, message: ServerMessage): void => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify(message));
+  };
+
+  const makeSession = (token: string, name: string): Session => {
+    const playerId = `p_${randomBytes(6).toString('hex')}`;
+    const session: Session = {
+      token,
+      playerId,
+      name,
+      ws: null,
+      room: null,
+      queued: false,
+      queuedAt: 0,
+      send: (message: ServerMessage) => send(session.ws, message),
+    };
+    byToken.set(token, session);
+    byPlayer.set(playerId, session);
+    return session;
+  };
+
+  const isLive = (session: Session): boolean =>
+    session.ws !== null && session.ws.readyState === WebSocket.OPEN;
+
+  const roomClosed = (room: Room): void => {
+    for (const id of room.playerIds()) {
+      const session = byPlayer.get(id);
+      if (!session || session.room !== room) continue;
+      session.room = null;
+      // A player who never reconnected should not stay in memory forever.
+      if (session.ws === null) {
+        byToken.delete(session.token);
+        byPlayer.delete(session.playerId);
+      }
+    }
+    rooms.delete(room.id);
+    console.log(`[room ${room.id}] closed (${room.match.score[0]}-${room.match.score[1]})`);
+  };
+
+  const startRoom = (a: Session, b: Session): void => {
+    const id = randomBytes(4).toString('hex');
+    const seed = Number.parseInt(randomBytes(3).toString('hex'), 16);
+    const room = new Room(id, arena, seed, roomClosed);
+    rooms.set(id, room);
+    a.room = room;
+    b.room = room;
+    a.queued = false;
+    b.queued = false;
+    room.join(a, 0);
+    room.join(b, 1);
+    room.start();
+    console.log(`[room ${id}] ${a.name} (red) vs ${b.name} (cyan)`);
+  };
+
+  const pumpQueue = (): void => {
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const session = queue[i];
+      if (!session || !isLive(session) || session.room) queue.splice(i, 1);
+    }
+    while (queue.length >= 2) {
+      const a = queue.shift();
+      const b = queue.shift();
+      if (!a || !b) return;
+      startRoom(a, b);
+    }
+  };
+
+  const joinQueue = (session: Session): void => {
+    if (session.room || session.queued) return;
+    session.queued = true;
+    session.queuedAt = Date.now();
+    queue.push(session);
+    pumpQueue();
+  };
+
+  const serveStatic = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    if (req.url === '/healthz') {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('ok');
+      return;
+    }
+    const dist = resolve(process.cwd(), 'dist');
+    let pathname = '/index.html';
+    try {
+      pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname);
+    } catch {
+      res.writeHead(400, { 'content-type': 'text/plain' });
+      res.end('bad path');
+      return;
+    }
+    if (pathname === '/') pathname = '/index.html';
+    const file = resolve(dist, `.${pathname}`);
+    if (file !== dist && !file.startsWith(dist + sep)) {
+      res.writeHead(403, { 'content-type': 'text/plain' });
+      res.end('forbidden');
+      return;
+    }
+    try {
+      const body = await readFile(file);
+      res.writeHead(200, {
+        'content-type': MIME[extname(file)] ?? 'application/octet-stream',
+        'cache-control': pathname.startsWith('/assets/')
+          ? 'public, max-age=31536000, immutable'
+          : 'no-cache',
+      });
+      res.end(body);
+    } catch {
+      // Single-page fallback: every unknown route gets the client shell.
+      try {
+        const shell = await readFile(resolve(dist, 'index.html'));
+        res.writeHead(200, { 'content-type': MIME['.html'] });
+        res.end(shell);
+      } catch {
+        res.writeHead(503, { 'content-type': 'text/plain' });
+        res.end('Client build missing. Run "npm run build", or use the Vite dev server on :3000.');
+      }
+    }
+  };
+
+  const http = createServer((req, res) => {
+    void serveStatic(req, res).catch(() => {
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    });
+  });
+
+  const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 8 * 1024 });
+  const alive = new WeakMap<WebSocket, boolean>();
+
+  wss.on('connection', (ws: WebSocket) => {
+    alive.set(ws, true);
+    ws.on('pong', () => alive.set(ws, true));
+
+    let session: Session | null = null;
+    let budget = 240;
+    const refill = setInterval(() => {
+      budget = 240;
+    }, 1000);
+    refill.unref();
+
+    ws.on('message', (raw) => {
+      budget -= 1;
+      if (budget <= 0) {
+        ws.close(1008, 'message flood');
+        return;
+      }
+      const message = parseClientMessage(String(raw));
+      if (!message) return;
+      handleMessage(message);
+    });
+
+    const handleMessage = (message: ClientMessage): void => {
+      if (message.t === 'hello') {
+        if (session) return;
+        const token = typeof message.token === 'string' ? message.token.slice(0, 64) : null;
+        const existing = token ? byToken.get(token) : undefined;
+
+        if (existing && existing.ws !== ws) {
+          // A refresh reconnects before the old socket's close is processed, so
+          // take the session over instead of orphaning its duel.
+          existing.ws?.close(4000, 'session resumed elsewhere');
+          session = existing;
+          session.ws = ws;
+          session.name = cleanName(message.name);
+          session.send({
+            t: 'welcome',
+            version: PROTOCOL_VERSION,
+            token: session.token,
+            // Unless the duel is still live there is nothing to resume.
+            resumed: session.room !== null,
+          });
+          if (session.room) session.room.connect(session);
+          return;
+        }
+
+        session = makeSession(randomBytes(16).toString('hex'), cleanName(message.name));
+        session.ws = ws;
+        session.send({
+          t: 'welcome',
+          version: PROTOCOL_VERSION,
+          token: session.token,
+          resumed: false,
+        });
+        return;
+      }
+
+      if (!session) {
+        send(ws, { t: 'error', message: 'Send hello first.' });
+        return;
+      }
+
+      switch (message.t) {
+        case 'queue':
+          // The page may have opened the socket on load to resume, then the
+          // player typed a callsign before queueing.
+          session.name = cleanName(message.name ?? session.name);
+          joinQueue(session);
+          break;
+        case 'input': {
+          if (!session.room) return;
+          const frame = sanitizeInput(message.frame);
+          if (frame) session.room.acceptInput(session.playerId, frame);
+          break;
+        }
+        default:
+          break;
+      }
+    };
+
+    ws.on('close', () => {
+      clearInterval(refill);
+      if (!session || session.ws !== ws) return;
+      if (session.room && !session.room.isEnded) {
+        session.room.disconnect(session.playerId);
+        session.ws = null;
+        console.log(`[room ${session.room.id}] ${session.name} lost connection (grace 20s)`);
+      } else {
+        session.ws = null;
+        if (session.queued) {
+          session.queued = false;
+          const index = queue.indexOf(session);
+          if (index >= 0) queue.splice(index, 1);
+        }
+        byToken.delete(session.token);
+        byPlayer.delete(session.playerId);
+      }
+    });
+
+    ws.on('error', () => {
+      // A failed socket is handled by its close event.
+    });
+  });
+
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (alive.get(ws) === false) {
+        ws.terminate();
+        continue;
+      }
+      alive.set(ws, false);
+      ws.ping();
+    }
+  }, 15_000);
+  heartbeat.unref();
+
+  const roomClock = setInterval(() => {
+    for (const room of rooms.values()) room.tick(1 / 60);
+  }, 1000 / 60);
+  roomClock.unref();
+
+  const queueClock = setInterval(() => {
+    const now = Date.now();
+    for (const session of queue) {
+      if (session.room) continue;
+      session.send({ t: 'queue', waitedMs: now - session.queuedAt });
+    }
+  }, 1000);
+  queueClock.unref();
+
+  return new Promise((resolvePort) => {
+    http.listen(port, '0.0.0.0', () => {
+      const address = http.address() as AddressInfo;
+      console.log(`Neon Sandbox server on :${address.port} (ws /ws, protocol v${PROTOCOL_VERSION})`);
+      resolvePort({
+        port: address.port,
+        close: () =>
+          new Promise<void>((done) => {
+            clearInterval(roomClock);
+            clearInterval(queueClock);
+            clearInterval(heartbeat);
+            for (const client of wss.clients) client.terminate();
+            wss.close(() => {
+              http.close(() => done());
+            });
+          }),
+      });
+    });
+  });
+}
+
+const entry = process.argv[1] ? resolve(process.argv[1]) : '';
+if (entry === fileURLToPath(import.meta.url)) {
+  startServer().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
