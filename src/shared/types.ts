@@ -1,0 +1,154 @@
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface Aabb {
+  min: Vec3;
+  max: Vec3;
+}
+
+export type HitZone = 'head' | 'torso' | 'legs';
+
+export type SlotKind = 'gun' | 'melee' | 'heal';
+
+export interface GunDef {
+  id: string;
+  name: string;
+  slotKind: 'gun';
+  damage: number;
+  /** Rounds per minute. */
+  rpm: number;
+  pellets: number;
+  /** Cone half-angle in degrees. */
+  spreadDeg: number;
+  range: number;
+  falloffStart: number;
+  falloffEnd: number;
+  /** Damage multiplier at falloffEnd and beyond. */
+  minDamageScale: number;
+  magSize: number;
+  reserve: number;
+  reloadMs: number;
+  headshotMultiplier: number;
+}
+
+export interface MeleeDef {
+  id: string;
+  name: string;
+  slotKind: 'melee';
+  damage: number;
+  range: number;
+  /** Half-angle of the swing arc in degrees. */
+  arcDeg: number;
+  swingMs: number;
+  headshotMultiplier: number;
+}
+
+export interface HealDef {
+  id: string;
+  name: string;
+  slotKind: 'heal';
+  healAmount: number;
+  charges: number;
+  cooldownMs: number;
+}
+
+export type WeaponDef = GunDef | MeleeDef | HealDef;
+
+/**
+ * One player tick's worth of intent. In milestone 1 this is produced by the
+ * local input sampler and consumed by the local authoritative sim; from
+ * milestone 2 the identical struct arrives over the wire.
+ */
+export interface InputFrame {
+  seq: number;
+  /** -1..1 */
+  forward: number;
+  /** -1..1 */
+  right: number;
+  yaw: number;
+  pitch: number;
+  sprint: boolean;
+  /** Edge: true only on the tick the key went down. */
+  jump: boolean;
+  /** Edge: true only on the tick the key went down. */
+  slide: boolean;
+  fire: boolean;
+  /** Edge. */
+  reload: boolean;
+  /** Edge: requested slot index, or null. */
+  slot: number | null;
+}
+
+export interface PlayerState {
+  id: string;
+  name: string;
+  team: number;
+  isBot: boolean;
+  styleId: string;
+
+  pos: Vec3;
+  vel: Vec3;
+  yaw: number;
+  pitch: number;
+  onGround: boolean;
+  sliding: boolean;
+  slideEndsAt: number;
+  slideReadyAt: number;
+
+  health: number;
+  alive: boolean;
+  respawnAt: number;
+  lastDamageAt: number;
+
+  kills: number;
+  deaths: number;
+
+  /** Four slots: gun, gun, melee, heal by default. */
+  loadout: string[];
+  activeSlot: number;
+  /** Rounds in magazine / melee unused / heal charges. */
+  ammo: number[];
+  /** Rounds in reserve for guns. */
+  reserve: number[];
+  reloadEndsAt: number;
+  /** Per-slot cooldown timestamp (seconds, sim clock). */
+  nextFireAt: number[];
+}
+
+export interface ShotRay {
+  origin: Vec3;
+  end: Vec3;
+  targetId?: string;
+  zone?: HitZone;
+}
+
+export type SimEvent =
+  | { type: 'shot'; playerId: string; weaponId: string; rays: ShotRay[] }
+  | {
+      type: 'hit';
+      playerId: string;
+      targetId: string;
+      zone: HitZone;
+      damage: number;
+      point: Vec3;
+      killed: boolean;
+    }
+  | { type: 'kill'; killerId: string; victimId: string; weaponId: string }
+  | { type: 'reload'; playerId: string; weaponId: string }
+  | { type: 'reloaded'; playerId: string; weaponId: string }
+  | { type: 'heal'; playerId: string; amount: number }
+  | { type: 'jump'; playerId: string }
+  | { type: 'slide'; playerId: string }
+  | { type: 'respawn'; playerId: string }
+  | { type: 'switch'; playerId: string; slot: number };
+
+export interface Snapshot {
+  /** Sim time in seconds. */
+  time: number;
+  tick: number;
+  players: PlayerState[];
+  score: [number, number];
+}
