@@ -1,0 +1,404 @@
+import type { Arena } from './arena';
+import type {
+  GunDef,
+  HealDef,
+  InputFrame,
+  MeleeDef,
+  PlayerState,
+  ShotRay,
+  SimEvent,
+  Snapshot,
+  Vec3,
+} from './types';
+import { DEFAULT_LOADOUT, WEAPONS, initialAmmo } from './weapons';
+import { MOVE, stepMovement } from './movement';
+import { cameraPose, gunDamage, meleeHits, spreadDirection, traceShot } from './combat';
+import { distance, mulberry32, v3 } from './math';
+import { BotBrain } from './bots';
+
+export const TICK_RATE = 30;
+export const RESPAWN_DELAY = 3;
+export const MAX_HEALTH = 100;
+/**
+ * How long a player may go without sending an input frame before the sim treats
+ * them as standing still. A held W and trigger must not survive a background
+ * tab, a stalled script, or a socket that died without closing.
+ */
+export const INPUT_TIMEOUT = 0.35;
+
+export interface AddPlayerOptions {
+  id: string;
+  name: string;
+  team: number;
+  isBot?: boolean;
+  loadout?: string[];
+  styleId?: string;
+}
+
+function clonePlayer(p: PlayerState): PlayerState {
+  return {
+    ...p,
+    pos: { ...p.pos },
+    vel: { ...p.vel },
+    loadout: [...p.loadout],
+    ammo: [...p.ammo],
+    reserve: [...p.reserve],
+    nextFireAt: [...p.nextFireAt],
+  };
+}
+
+/**
+ * The match simulation. Milestone 1 runs this in the browser through a local
+ * transport; milestone 2 runs the exact same class on the server with inputs
+ * arriving over WebSockets. Nothing in here trusts an input it did not
+ * validate against cooldowns, ammo, range or geometry.
+ */
+export class Match {
+  readonly arena: Arena;
+  now = 0;
+  tickIndex = 0;
+  players: PlayerState[] = [];
+  score: [number, number] = [0, 0];
+  events: SimEvent[] = [];
+
+  private inputs = new Map<string, InputFrame>();
+  /** Sim time of the last frame each player actually sent. */
+  private inputAt = new Map<string, number>();
+  private bots = new Map<string, BotBrain>();
+  private rng: () => number;
+
+  constructor(arena: Arena, seed = 0x5eed) {
+    this.arena = arena;
+    this.rng = mulberry32(seed);
+  }
+
+  addPlayer(opts: AddPlayerOptions): PlayerState {
+    const loadout = (opts.loadout ?? DEFAULT_LOADOUT).slice(0, 4);
+    while (loadout.length < 4) loadout.push(DEFAULT_LOADOUT[loadout.length] ?? 'rifle');
+
+    const ammo: number[] = [];
+    const reserve: number[] = [];
+    const nextFireAt: number[] = [];
+    for (const id of loadout) {
+      const def = WEAPONS[id];
+      const init = def ? initialAmmo(def) : { ammo: 0, reserve: 0 };
+      ammo.push(init.ammo);
+      reserve.push(init.reserve);
+      nextFireAt.push(0);
+    }
+
+    const spawn = this.pickSpawn(opts.team);
+    const player: PlayerState = {
+      id: opts.id,
+      name: opts.name,
+      team: opts.team,
+      isBot: opts.isBot ?? false,
+      styleId: opts.styleId ?? 'standard',
+      pos: { ...spawn.pos },
+      vel: v3(),
+      yaw: spawn.yaw,
+      pitch: 0,
+      onGround: true,
+      sliding: false,
+      slideEndsAt: 0,
+      slideReadyAt: 0,
+      health: MAX_HEALTH,
+      alive: true,
+      respawnAt: 0,
+      lastDamageAt: -100,
+      kills: 0,
+      deaths: 0,
+      loadout,
+      activeSlot: 0,
+      ammo,
+      reserve,
+      reloadEndsAt: 0,
+      nextFireAt,
+    };
+
+    this.players.push(player);
+    if (player.isBot) {
+      this.bots.set(player.id, new BotBrain(mulberry32((this.rng() * 0xffffffff) >>> 0)));
+    }
+    this.events.push({ type: 'respawn', playerId: player.id });
+    return player;
+  }
+
+  removePlayer(id: string): void {
+    this.players = this.players.filter((p) => p.id !== id);
+    this.inputs.delete(id);
+    this.inputAt.delete(id);
+    this.bots.delete(id);
+  }
+
+  getPlayer(id: string): PlayerState | undefined {
+    return this.players.find((p) => p.id === id);
+  }
+
+  setInput(id: string, frame: InputFrame): void {
+    this.inputs.set(id, { ...frame });
+    this.inputAt.set(id, this.now);
+  }
+
+  tick(dt: number): void {
+    this.now += dt;
+    this.tickIndex++;
+
+    for (const p of this.players) {
+      if (!p.alive && this.now >= p.respawnAt) this.respawn(p);
+    }
+
+    for (const p of this.players) {
+      if (!p.alive) continue;
+      if (p.reloadEndsAt > 0 && this.now >= p.reloadEndsAt) this.finishReload(p);
+
+      const input = this.inputFor(p, dt);
+      const move = stepMovement(p, input, this.arena, dt, this.now);
+      if (move.jumped) this.events.push({ type: 'jump', playerId: p.id });
+      if (move.slideStarted) this.events.push({ type: 'slide', playerId: p.id });
+
+      this.updateWeapon(p, input);
+      this.regenerate(p, dt);
+    }
+  }
+
+  snapshot(): Snapshot {
+    return {
+      time: this.now,
+      tick: this.tickIndex,
+      players: this.players.map(clonePlayer),
+      score: [this.score[0], this.score[1]],
+    };
+  }
+
+  drainEvents(): SimEvent[] {
+    const out = this.events;
+    this.events = [];
+    return out;
+  }
+
+  private inputFor(p: PlayerState, dt: number): InputFrame {
+    if (p.isBot) {
+      const brain = this.bots.get(p.id);
+      if (brain) return brain.think(p, this.players, this.arena, this.now, dt);
+      return idleInput(p);
+    }
+    const stored = this.inputs.get(p.id);
+    if (!stored) return idleInput(p);
+    // Silence is not a held key: once the frames stop, stop acting on the last one.
+    if (this.now - (this.inputAt.get(p.id) ?? 0) > INPUT_TIMEOUT) return idleInput(p);
+    const frame: InputFrame = { ...stored };
+    // Edges are consumed exactly once, so a repeated input cannot double-jump
+    // or re-trigger a slide.
+    stored.jump = false;
+    stored.slide = false;
+    stored.reload = false;
+    stored.slot = null;
+    return frame;
+  }
+
+  private pickSpawn(team: number): { pos: Vec3; yaw: number } {
+    const enemies = this.players.filter((p) => p.team !== team && p.alive);
+    let best = this.arena.spawns[0];
+    let bestScore = -Infinity;
+    for (const spawn of this.arena.spawns) {
+      let nearest = Infinity;
+      for (const enemy of enemies) nearest = Math.min(nearest, distance(spawn.pos, enemy.pos));
+      const score = enemies.length > 0 ? nearest : this.rng();
+      if (score > bestScore) {
+        bestScore = score;
+        best = spawn;
+      }
+    }
+    return best;
+  }
+
+  private respawn(p: PlayerState): void {
+    const spawn = this.pickSpawn(p.team);
+    p.pos = { ...spawn.pos };
+    p.vel = v3();
+    p.yaw = spawn.yaw;
+    p.pitch = 0;
+    p.onGround = true;
+    p.sliding = false;
+    p.slideEndsAt = 0;
+    p.slideReadyAt = 0;
+    p.health = MAX_HEALTH;
+    p.alive = true;
+    p.respawnAt = 0;
+    p.lastDamageAt = -100;
+    p.activeSlot = 0;
+    p.reloadEndsAt = 0;
+    for (let i = 0; i < p.loadout.length; i++) {
+      const def = WEAPONS[p.loadout[i]];
+      if (!def) continue;
+      const init = initialAmmo(def);
+      p.ammo[i] = init.ammo;
+      p.reserve[i] = init.reserve;
+      p.nextFireAt[i] = 0;
+    }
+    this.events.push({ type: 'respawn', playerId: p.id });
+  }
+
+  private updateWeapon(p: PlayerState, input: InputFrame): void {
+    if (input.slot !== null) {
+      const slot = Math.max(0, Math.min(3, Math.floor(input.slot)));
+      if (slot !== p.activeSlot && WEAPONS[p.loadout[slot]]) {
+        p.activeSlot = slot;
+        p.reloadEndsAt = 0;
+        this.events.push({ type: 'switch', playerId: p.id, slot });
+      }
+    }
+
+    const def = WEAPONS[p.loadout[p.activeSlot]];
+    if (!def) return;
+    const slot = p.activeSlot;
+
+    if (input.reload) this.startReload(p);
+    if (!input.fire || this.now < p.nextFireAt[slot]) return;
+
+    if (def.slotKind === 'gun') this.fireGun(p, def, slot);
+    else if (def.slotKind === 'melee') this.swingMelee(p, def, slot);
+    else this.useHeal(p, def, slot);
+  }
+
+  private startReload(p: PlayerState): void {
+    const def = WEAPONS[p.loadout[p.activeSlot]];
+    if (!def || def.slotKind !== 'gun') return;
+    const slot = p.activeSlot;
+    if (p.reloadEndsAt > this.now) return;
+    if (p.ammo[slot] >= def.magSize || p.reserve[slot] <= 0) return;
+    p.reloadEndsAt = this.now + def.reloadMs / 1000;
+    this.events.push({ type: 'reload', playerId: p.id, weaponId: def.id });
+  }
+
+  private finishReload(p: PlayerState): void {
+    const def = WEAPONS[p.loadout[p.activeSlot]];
+    p.reloadEndsAt = 0;
+    if (!def || def.slotKind !== 'gun') return;
+    const slot = p.activeSlot;
+    const need = def.magSize - p.ammo[slot];
+    const take = Math.min(need, p.reserve[slot]);
+    if (take <= 0) return;
+    p.ammo[slot] += take;
+    p.reserve[slot] -= take;
+    this.events.push({ type: 'reloaded', playerId: p.id, weaponId: def.id });
+  }
+
+  private fireGun(p: PlayerState, def: GunDef, slot: number): void {
+    if (p.reloadEndsAt > this.now) return;
+    if (p.ammo[slot] <= 0) {
+      this.startReload(p);
+      return;
+    }
+
+    p.ammo[slot]--;
+    p.nextFireAt[slot] = this.now + 60 / def.rpm;
+
+    const pose = cameraPose(p, this.arena);
+    const rays: ShotRay[] = [];
+    for (let i = 0; i < def.pellets; i++) {
+      const dir = spreadDirection(pose.dir, def.spreadDeg, this.rng);
+      const trace = traceShot(pose.origin, dir, def.range, this.arena, this.players, p.id);
+      const ray: ShotRay = { origin: pose.origin, end: trace.point };
+      if (trace.targetId) {
+        ray.targetId = trace.targetId;
+        if (trace.zone) ray.zone = trace.zone;
+        const damage = gunDamage(def, trace.distance, trace.zone);
+        this.applyDamage(p, trace.targetId, damage, trace.zone ?? 'torso', trace.point, def.id);
+      }
+      rays.push(ray);
+    }
+
+    this.events.push({ type: 'shot', playerId: p.id, weaponId: def.id, rays });
+    if (p.ammo[slot] === 0) this.startReload(p);
+  }
+
+  private swingMelee(p: PlayerState, def: MeleeDef, slot: number): void {
+    p.nextFireAt[slot] = this.now + def.swingMs / 1000;
+    const pose = cameraPose(p, this.arena);
+    const hits = meleeHits(p, this.players, this.arena, def);
+    const rays: ShotRay[] = [];
+    for (const hit of hits) {
+      const damage = def.damage * (hit.zone === 'head' ? def.headshotMultiplier : 1);
+      this.applyDamage(p, hit.playerId, damage, hit.zone, hit.point, def.id);
+      rays.push({ origin: pose.origin, end: hit.point, targetId: hit.playerId, zone: hit.zone });
+    }
+    this.events.push({ type: 'shot', playerId: p.id, weaponId: def.id, rays });
+  }
+
+  private useHeal(p: PlayerState, def: HealDef, slot: number): void {
+    if (p.ammo[slot] <= 0 || p.health >= MAX_HEALTH) return;
+    p.ammo[slot]--;
+    p.nextFireAt[slot] = this.now + def.cooldownMs / 1000;
+    const before = p.health;
+    p.health = Math.min(MAX_HEALTH, p.health + def.healAmount);
+    this.events.push({ type: 'heal', playerId: p.id, amount: p.health - before });
+  }
+
+  private applyDamage(
+    attacker: PlayerState,
+    targetId: string,
+    amount: number,
+    zone: 'head' | 'torso' | 'legs',
+    point: Vec3,
+    weaponId: string,
+  ): void {
+    const target = this.getPlayer(targetId);
+    if (!target || !target.alive || target.team === attacker.team) return;
+
+    const damage = Math.round(amount * 10) / 10;
+    target.health = Math.max(0, target.health - damage);
+    target.lastDamageAt = this.now;
+    const killed = target.health <= 0;
+
+    this.events.push({
+      type: 'hit',
+      playerId: attacker.id,
+      targetId: target.id,
+      zone,
+      damage,
+      point,
+      killed,
+    });
+
+    if (!killed) return;
+
+    target.alive = false;
+    target.deaths++;
+    target.respawnAt = this.now + RESPAWN_DELAY;
+    target.vel = v3();
+    target.sliding = false;
+    target.reloadEndsAt = 0;
+    attacker.kills++;
+    this.score[attacker.team] = (this.score[attacker.team] ?? 0) + 1;
+    this.events.push({
+      type: 'kill',
+      killerId: attacker.id,
+      victimId: target.id,
+      weaponId,
+    });
+  }
+
+  private regenerate(p: PlayerState, dt: number): void {
+    if (this.now - p.lastDamageAt < MOVE.regenDelay) return;
+    if (p.health >= MAX_HEALTH) return;
+    p.health = Math.min(MAX_HEALTH, p.health + MOVE.regenRate * dt);
+  }
+}
+
+function idleInput(p: PlayerState): InputFrame {
+  return {
+    seq: 0,
+    forward: 0,
+    right: 0,
+    yaw: p.yaw,
+    pitch: p.pitch,
+    sprint: false,
+    jump: false,
+    slide: false,
+    fire: false,
+    reload: false,
+    slot: null,
+  };
+}
