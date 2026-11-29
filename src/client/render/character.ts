@@ -1,0 +1,226 @@
+import * as THREE from 'three';
+import type { PlayerState } from '../../shared/types';
+import { WEAPONS } from '../../shared/weapons';
+import { clamp } from '../../shared/math';
+import { createWeaponModel } from './weaponModels';
+import { bodyTexture } from './textures';
+
+export interface TeamPalette {
+  base: string;
+  dark: string;
+  light: string;
+  accent: number;
+  visor: number;
+}
+
+/** Team 0 is the neon red you play; team 1 is an original cyan scheme. */
+export const PALETTES: Record<number, TeamPalette> = {
+  0: { base: '#e62241', dark: '#8f1020', light: '#ff5a72', accent: 0xff3355, visor: 0x141018 },
+  1: { base: '#12b4cd', dark: '#086171', light: '#46def0', accent: 0x2fe3ff, visor: 0x101418 },
+};
+
+export function paletteForTeam(team: number): TeamPalette {
+  return PALETTES[team] ?? PALETTES[0];
+}
+
+const HIP_Y = 0.74;
+const SHOULDER_Y = 1.3;
+const HEAD_Y = 1.63;
+
+/**
+ * Procedural voxel character: oversized head, boxy torso, neon team accents.
+ * The view is driven entirely by authoritative PlayerState, so every client
+ * animates the same pose from the same numbers.
+ */
+export class CharacterView {
+  readonly root = new THREE.Group();
+  private readonly body = new THREE.Group();
+  private readonly legL = new THREE.Group();
+  private readonly legR = new THREE.Group();
+  private readonly armL = new THREE.Group();
+  private readonly armR = new THREE.Group();
+  private readonly head = new THREE.Group();
+  private readonly hand = new THREE.Group();
+  private readonly materials: THREE.Material[] = [];
+  private weapon: THREE.Group | null = null;
+  private weaponId = '';
+  private phase = 0;
+  private death = 0;
+  private recoil = 0;
+
+  constructor(palette: TeamPalette) {
+    const skin = new THREE.MeshStandardMaterial({
+      map: bodyTexture(palette.base, palette.dark, palette.light),
+      emissive: palette.accent,
+      emissiveIntensity: 0.14,
+      roughness: 0.72,
+      metalness: 0.08,
+    });
+    const darkSkin = new THREE.MeshStandardMaterial({ color: palette.dark, roughness: 0.82 });
+    const accent = new THREE.MeshStandardMaterial({
+      color: palette.accent,
+      emissive: palette.accent,
+      emissiveIntensity: 1.3,
+      roughness: 0.4,
+    });
+    const visorMat = new THREE.MeshStandardMaterial({ color: palette.visor, roughness: 0.3, metalness: 0.55 });
+    this.materials.push(skin, darkSkin, accent, visorMat);
+
+    const part = (w: number, h: number, d: number, mat: THREE.Material, y: number, x = 0, z = 0): THREE.Mesh => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    };
+
+    // Legs pivot at the hip, with a dark boot at the bottom.
+    this.legL.position.set(-0.17, HIP_Y, 0);
+    this.legL.add(part(0.26, 0.7, 0.3, skin, -0.35));
+    this.legL.add(part(0.28, 0.14, 0.4, darkSkin, -0.66, 0, -0.05));
+    this.legR.position.set(0.17, HIP_Y, 0);
+    this.legR.add(part(0.26, 0.7, 0.3, skin, -0.35));
+    this.legR.add(part(0.28, 0.14, 0.4, darkSkin, -0.66, 0, -0.05));
+    this.body.add(this.legL, this.legR);
+
+    // Belt, torso, chest stripe and a lit backpack you can see from behind.
+    this.body.add(part(0.64, 0.2, 0.4, darkSkin, 0.8));
+    this.body.add(part(0.72, 0.62, 0.44, skin, 1.08));
+    this.body.add(part(0.07, 0.46, 0.03, accent, 1.06, 0, -0.23));
+    this.body.add(part(0.44, 0.36, 0.15, darkSkin, 1.06, 0, 0.3));
+    this.body.add(part(0.28, 0.05, 0.03, accent, 1.12, 0, 0.385));
+    this.body.add(part(0.18, 0.05, 0.03, accent, 1.01, 0, 0.385));
+
+    // Shoulder plates stay with the torso so the arm swing reads underneath.
+    this.body.add(part(0.26, 0.14, 0.32, darkSkin, 1.38, -0.45));
+    this.body.add(part(0.26, 0.14, 0.32, darkSkin, 1.38, 0.45));
+
+    // Arms pivot at the shoulder, gloves at the wrist.
+    this.armL.position.set(-0.45, SHOULDER_Y, 0);
+    this.armL.add(part(0.22, 0.6, 0.24, skin, -0.3));
+    this.armL.add(part(0.24, 0.16, 0.26, darkSkin, -0.62));
+    this.armR.position.set(0.45, SHOULDER_Y, 0);
+    this.armR.add(part(0.22, 0.6, 0.24, skin, -0.3));
+    this.armR.add(part(0.24, 0.16, 0.26, darkSkin, -0.62));
+    this.body.add(this.armL, this.armR);
+
+    // Oversized head: visor, brow light, cheek vents.
+    this.head.position.set(0, HEAD_Y, 0);
+    this.head.add(part(0.58, 0.58, 0.58, skin, 0));
+    this.head.add(part(0.48, 0.15, 0.06, visorMat, 0.05, 0, -0.3));
+    this.head.add(part(0.52, 0.045, 0.05, accent, 0.19, 0, -0.29));
+    this.head.add(part(0.06, 0.2, 0.06, accent, 0.02, -0.3, -0.18));
+    this.head.add(part(0.06, 0.2, 0.06, accent, 0.02, 0.3, -0.18));
+    this.head.add(part(0.3, 0.08, 0.06, darkSkin, -0.2, 0, -0.29));
+    this.body.add(this.head);
+
+    this.hand.position.set(0.4, 1.31, -0.5);
+    this.body.add(this.hand);
+
+    this.root.add(this.body);
+  }
+
+  setWeapon(id: string): void {
+    if (id === this.weaponId) return;
+    this.weaponId = id;
+    if (this.weapon) {
+      this.hand.remove(this.weapon);
+      disposeTree(this.weapon);
+      this.weapon = null;
+    }
+    this.weapon = createWeaponModel(id);
+    this.weapon.scale.setScalar(1.25);
+    this.weapon.rotation.y = -0.06;
+    this.hand.add(this.weapon);
+  }
+
+  /** Visual kick for a shot; purely cosmetic, never read by the simulation. */
+  kick(amount = 0.7): void {
+    this.recoil = Math.min(1.4, this.recoil + amount);
+  }
+
+  update(p: PlayerState, dt: number): void {
+    this.root.position.set(p.pos.x, p.pos.y, p.pos.z);
+    this.root.rotation.y = p.yaw;
+
+    const activeId = p.loadout[p.activeSlot] ?? 'rifle';
+    this.setWeapon(activeId);
+    const def = WEAPONS[activeId];
+    const kind = def ? def.slotKind : 'gun';
+    const holdingGun = kind === 'gun';
+
+    const targetDeath = p.alive ? 0 : 1;
+    this.death += (targetDeath - this.death) * Math.min(1, dt * 8);
+    this.recoil = Math.max(0, this.recoil - dt * 7);
+
+    const speed = Math.hypot(p.vel.x, p.vel.z);
+    const moving = speed > 0.6 && p.onGround && !p.sliding;
+    this.phase += dt * (moving ? 3.2 + speed * 1.25 : 1.4);
+
+    const lean = p.sliding ? 0.24 : p.onGround ? Math.min(0.15, speed * 0.014) : 0.04;
+    const bob = moving ? Math.abs(Math.sin(this.phase)) * 0.035 : Math.sin(this.phase) * 0.012;
+
+    this.body.rotation.x = -Math.PI * 0.5 * this.death - lean;
+    this.body.position.y = (p.sliding ? -0.22 : 0) + bob - this.death * 0.12;
+    this.head.rotation.x = clamp(p.pitch * 0.7, -0.55, 0.55) * (1 - this.death);
+
+    if (p.sliding) {
+      this.legL.rotation.x = 1.25;
+      this.legR.rotation.x = 0.95;
+    } else if (!p.onGround) {
+      this.legL.rotation.x = -0.45;
+      this.legR.rotation.x = 0.32;
+    } else if (speed > 0.6) {
+      const swing = Math.sin(this.phase) * Math.min(0.95, 0.32 + speed * 0.065);
+      this.legL.rotation.x = swing;
+      this.legR.rotation.x = -swing;
+    } else {
+      this.legL.rotation.x *= 0.82;
+      this.legR.rotation.x *= 0.82;
+    }
+
+    const bobArm = moving ? Math.sin(this.phase * 2) * 0.035 : 0;
+
+    if (!p.alive) {
+      this.armL.rotation.set(0.1, 0, 0.25);
+      this.armR.rotation.set(0.1, 0, -0.25);
+    } else if (holdingGun) {
+      this.armR.rotation.set(1.08 + bobArm - this.recoil * 0.24, 0.08, -0.32);
+      this.armL.rotation.set(1.0 + bobArm, -0.14, 0.6);
+    } else if (kind === 'melee') {
+      this.armR.rotation.set(0.72 + this.recoil * 0.85, 0, -0.3);
+      this.armL.rotation.set(0.35, 0, 0.18);
+    } else {
+      this.armR.rotation.set(0.95 + bobArm, 0, -0.34);
+      this.armL.rotation.set(0.6, 0, 0.3);
+    }
+
+    // Weapon sits in the right hand for every slot, not just guns.
+    this.hand.visible = p.alive;
+    this.hand.position.set(
+      holdingGun ? 0.48 : kind === 'melee' ? 0.42 : 0.32,
+      holdingGun ? 1.3 : kind === 'melee' ? 1.36 : 1.22,
+      (holdingGun ? -0.54 : kind === 'melee' ? -0.4 : -0.38) + this.recoil * 0.07,
+    );
+    this.hand.rotation.x = -this.recoil * 0.16;
+    if (this.weapon) {
+      this.weapon.rotation.set(kind === 'melee' ? 0.5 : 0, 0, 0);
+    }
+  }
+
+  dispose(): void {
+    disposeTree(this.root);
+    for (const mat of this.materials) mat.dispose();
+  }
+}
+
+/**
+ * Disposes geometry only: weapon materials are shared module-wide, so freeing
+ * them with one character would break every other character.
+ */
+function disposeTree(root: THREE.Object3D): void {
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+  });
+}
