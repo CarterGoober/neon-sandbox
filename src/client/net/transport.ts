@@ -1,3 +1,23 @@
-import type { Transport } from './transport';
+import type { InputFrame, PlayerState, SimEvent, Snapshot } from '../../shared/types';
 
 export type Mode = 'practice' | 'duel';
+
+/**
+ * What the renderer and HUD need from a match, regardless of who is running the
+ * simulation. `LocalTransport` runs the shared Match in this tab; `SocketTransport`
+ * sends input to the authoritative server and predicts the local player.
+ */
+export interface Transport {
+  readonly localId: string;
+  readonly mode: Mode;
+  /** Simulation clock the HUD uses for reload / respawn / cooldown bars. */
+  readonly simTime: number;
+  latest(): Snapshot;
+  renderStates(delay?: number): PlayerState[];
+  getPlayer(id: string): PlayerState | undefined;
+  eventLog(): SimEvent[];
+  advance(dt: number, sample: () => InputFrame): void;
+  /** Pointer lock was lost: stop whatever the last input was telling the sim. */
+  releaseInput(): void;
+  dispose(): void;
+}

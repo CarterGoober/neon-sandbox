@@ -1,4 +1,3 @@
-import type { Arena } from './arena';
 import type { InputFrame, SimEvent, Snapshot } from './types';
 
 /**
