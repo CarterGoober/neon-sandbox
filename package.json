@@ -1,0 +1,29 @@
+{
+  "name": "neon-sandbox",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Neon Sandbox - original browser 3D arena shooter (milestone 1)",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "server": "tsx server/index.ts",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "typecheck": "tsc --noEmit",
+    "measure": "tsx scripts/measure-movement.ts",
+    "smoke": "tsx scripts/smoke-sim.ts",
+    "net-smoke": "tsx scripts/net-smoke.ts"
+  },
+  "dependencies": {
+    "three": "0.164.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/three": "0.164.1",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
+  }
+}
