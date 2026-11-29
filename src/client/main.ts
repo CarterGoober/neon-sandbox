@@ -1,0 +1,458 @@
+import '../style.css';
+import { createSandboxArena } from '../shared/arena';
+import { createView } from './render/scene';
+import { buildArena } from './render/arena';
+import { CharacterView, paletteForTeam } from './render/character';
+import { Effects } from './render/effects';
+import { Hud } from './ui/hud';
+import { InputController } from './input';
+import { LocalTransport } from './net/local';
+import { SocketTransport, type DuelEvents } from './net/socket';
+import type { Transport } from './net/transport';
+import { GameAudio } from './audio';
+import { cameraPose, eyePosition, muzzlePosition } from '../shared/combat';
+import { clamp, rightFromYaw } from '../shared/math';
+import type { PlayerState, SimEvent } from '../shared/types';
+
+const BASE_FOV = 78;
+const SPRINT_FOV = 3;
+const SLIDE_FOV = 9;
+const TOKEN_KEY = 'neon.token';
+
+const canvas = document.getElementById('game') as HTMLCanvasElement | null;
+if (!canvas) throw new Error('Game canvas is missing');
+
+const view = createView(canvas);
+const arena = createSandboxArena();
+buildArena(arena, view.scene);
+const effects = new Effects(view.scene);
+const hud = new Hud();
+const audio = new GameAudio();
+
+const startScreen = document.getElementById('start-screen');
+const resultScreen = document.getElementById('result');
+const lobbyBox = document.getElementById('lobby');
+const lobbyStatus = document.getElementById('lobby-status');
+const panelTag = startScreen?.querySelector('.tag') as HTMLElement | null;
+const playButton = document.getElementById('play-button') as HTMLButtonElement | null;
+const quickMatchButton = document.getElementById('quick-match') as HTMLButtonElement | null;
+const practiceButton = document.getElementById('practice') as HTMLButtonElement | null;
+const callsignInput = document.getElementById('callsign') as HTMLInputElement | null;
+const modeLabel = document.getElementById('mode-label');
+const netStatus = document.getElementById('net-status');
+const audioState = document.getElementById('audio-state');
+const resultTitle = document.getElementById('result-title');
+const resultScore = document.getElementById('result-score');
+const resultButton = document.getElementById('result-exit') as HTMLButtonElement | null;
+
+type LobbyState = 'lobby' | 'searching' | 'ready' | 'paused';
+
+let transport: Transport | null = null;
+let lobbyState: LobbyState = 'lobby';
+let showingResult = false;
+let shake = 0;
+let recoil = 0;
+let fov = BASE_FOV;
+let wasGrounded = true;
+
+function show(element: HTMLElement | null, visible: boolean): void {
+  element?.classList.toggle('hidden', !visible);
+}
+
+function setStatus(text: string): void {
+  if (lobbyStatus) lobbyStatus.textContent = text;
+}
+
+function setNet(text: string): void {
+  if (netStatus) netStatus.textContent = text;
+}
+
+function readToken(): string | null {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeToken(token: string): void {
+  try {
+    sessionStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    // Private browsing can refuse storage; the session still works without it.
+  }
+}
+
+function applyScreen(): void {
+  if (!startScreen) return;
+  startScreen.classList.toggle('hidden', input.isLocked || showingResult);
+  show(lobbyBox, lobbyState === 'lobby' || lobbyState === 'searching');
+  show(playButton, lobbyState === 'ready' || lobbyState === 'paused');
+  if (playButton) playButton.textContent = lobbyState === 'paused' ? 'RESUME' : 'DROP IN';
+
+  if (!panelTag) return;
+  if (input.isLocked) {
+    panelTag.textContent = transport?.mode === 'duel' ? 'ONLINE DUEL' : '2V2 SKIRMISH';
+  } else if (lobbyState === 'searching') {
+    panelTag.textContent = 'SEARCHING FOR OPPONENT';
+  } else if (lobbyState === 'ready') {
+    panelTag.textContent = 'MATCH FOUND';
+  } else if (lobbyState === 'paused') {
+    panelTag.textContent = 'PAUSED · CLICK TO RESUME';
+  } else {
+    panelTag.textContent = 'ONLINE 1V1 · PRACTICE';
+  }
+}
+
+function setLobby(state: LobbyState): void {
+  lobbyState = state;
+  applyScreen();
+}
+
+const input = new InputController(canvas, (locked) => {
+  if (locked && transport) lobbyState = 'paused';
+  if (!locked && !transport && !showingResult) lobbyState = 'lobby';
+  // Pausing must stop the character, not just the local loop: the server would
+  // otherwise keep applying the last frame (walking and firing while paused).
+  if (!locked) transport?.releaseInput();
+  applyScreen();
+  if (locked) {
+    audio.ensure();
+    audio.ui();
+  }
+});
+
+// Mute is available even while paused, so it is handled outside pointer lock.
+window.addEventListener('keydown', (event) => {
+  if (event.code !== 'KeyM') return;
+  const muted = audio.toggleMute();
+  audioState?.classList.toggle('on', muted);
+});
+
+const characterViews = new Map<string, CharacterView>();
+
+function syncViews(states: PlayerState[], dt: number): void {
+  const present = new Set<string>();
+  for (const state of states) {
+    present.add(state.id);
+    let cv = characterViews.get(state.id);
+    if (!cv) {
+      cv = new CharacterView(paletteForTeam(state.team));
+      view.scene.add(cv.root);
+      characterViews.set(state.id, cv);
+    }
+    cv.update(state, dt);
+  }
+  for (const [id, cv] of characterViews) {
+    if (present.has(id)) continue;
+    view.scene.remove(cv.root);
+    cv.dispose();
+    characterViews.delete(id);
+  }
+}
+
+/**
+ * The render camera is the shared aim rig: the same origin and direction the
+ * bullets use, already pulled in off walls by cameraPose. There is no second
+ * camera collision here, so the crosshair can never disagree with the shot.
+ */
+function placeCamera(local: PlayerState): void {
+  const pose = cameraPose(local, arena);
+  view.camera.position.set(pose.origin.x, pose.origin.y, pose.origin.z);
+  view.camera.rotation.set(local.pitch, local.yaw, 0);
+
+  // When a wall squeezes the camera onto the shoulder, hide our own model so
+  // the view does not end up inside the character.
+  const eye = eyePosition(local);
+  const camDistance = Math.hypot(
+    pose.origin.x - eye.x,
+    pose.origin.y - eye.y,
+    pose.origin.z - eye.z,
+  );
+  const self = characterViews.get(local.id);
+  if (self) self.root.visible = camDistance > 1.15;
+}
+
+function seedAim(): void {
+  if (!transport) return;
+  const me = transport.getPlayer(transport.localId);
+  if (!me) return;
+  input.yaw = me.yaw;
+  input.pitch = 0;
+}
+
+function clearViews(): void {
+  for (const [, cv] of characterViews) {
+    view.scene.remove(cv.root);
+    cv.dispose();
+  }
+  characterViews.clear();
+}
+
+function activate(next: Transport): void {
+  transport?.dispose();
+  transport = next;
+  clearViews();
+  shake = 0;
+  recoil = 0;
+  fov = BASE_FOV;
+}
+
+function hideResult(): void {
+  showingResult = false;
+  show(resultScreen, false);
+}
+
+function showResult(result: { winner: number; score: [number, number] }): void {
+  const active = transport;
+  const me = active ? active.getPlayer(active.localId) : undefined;
+  const myTeam = me?.team ?? 0;
+  showingResult = true;
+  document.exitPointerLock();
+  if (resultTitle) {
+    resultTitle.textContent = result.winner === -1 ? 'DRAW' : result.winner === myTeam ? 'VICTORY' : 'DEFEAT';
+  }
+  if (resultScore) resultScore.textContent = `${result.score[0]} — ${result.score[1]}`;
+  show(resultScreen, true);
+  applyScreen();
+}
+
+function leaveToLobby(): void {
+  transport?.dispose();
+  transport = null;
+  clearViews();
+  hideResult();
+  lobbyState = 'lobby';
+  setStatus('READY');
+  if (modeLabel) modeLabel.textContent = 'ONLINE 1V1';
+  setNet('OFFLINE');
+  applyScreen();
+}
+
+function startPractice(): void {
+  hideResult();
+  const next = new LocalTransport(arena, {
+    id: 'local',
+    name: 'YOU',
+    team: 0,
+    bots: [
+      { id: 'bot-vex', name: 'VEX', team: 0 },
+      { id: 'bot-null7', name: 'NULL-7', team: 1 },
+      { id: 'bot-kiln', name: 'KILN', team: 1 },
+    ],
+  });
+  activate(next);
+  if (modeLabel) modeLabel.textContent = '2V2 SKIRMISH';
+  setNet('LOCAL SIM');
+  seedAim();
+  audio.ensure();
+  input.requestLock();
+}
+
+function callsign(): string {
+  return (callsignInput?.value ?? '').trim().slice(0, 12) || 'PLAYER';
+}
+
+function duelEvents(): DuelEvents {
+  return {
+    onStatus: (text) => setNet(text),
+    onWelcome: (token) => writeToken(token),
+    onQueue: (waitedMs) => setStatus(`SEARCHING FOR OPPONENT · ${Math.floor(waitedMs / 1000)}S`),
+    onMatch: (info) => {
+      if (modeLabel) modeLabel.textContent = 'DUEL';
+      if (info.resumed) {
+        // Refresh rejoin: the duel is already running, so go straight into it and
+        // ask for the mouse instead of a second DROP IN decision.
+        const line = `RECONNECTED · VS ${info.opponent.name}`;
+        setStatus(line);
+        setNet(line);
+        hideResult();
+        seedAim();
+        setLobby('paused');
+        return;
+      }
+      setStatus(`MATCH FOUND · VS ${info.opponent.name}`);
+      setLobby('ready');
+    },
+    onOver: (result) => showResult(result),
+    onOpponent: (state) => {
+      setNet(state === 'left' ? 'OPPONENT LOST · 20S GRACE' : 'OPPONENT RECONNECTED');
+    },
+    onError: (message) => setStatus(`ERROR · ${message}`),
+  };
+}
+
+function startDuel(): void {
+  hideResult();
+  setLobby('searching');
+  setStatus('CONNECTING TO SERVER…');
+
+  // The socket opened at load may still be here waiting for a duel to resume.
+  if (transport instanceof SocketTransport) {
+    transport.queue(callsign());
+    return;
+  }
+
+  const next = new SocketTransport({ arena, name: callsign(), token: readToken(), events: duelEvents() });
+  activate(next);
+  next.queue(callsign());
+}
+
+/**
+ * A refresh inside the reconnect grace should land back in the live duel, so the
+ * page dials the server as soon as it loads and lets the stored token decide
+ * whether there is anything to rejoin.
+ */
+function resumeOnLoad(): void {
+  const token = readToken();
+  if (!token) return;
+  const next = new SocketTransport({ arena, name: callsign(), token, events: duelEvents() });
+  activate(next);
+  setNet('RESTORING SESSION…');
+}
+
+document.getElementById('play-button')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  seedAim();
+  audio.ensure();
+  input.requestLock();
+});
+
+quickMatchButton?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  startDuel();
+});
+
+practiceButton?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  startPractice();
+});
+
+resultButton?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  leaveToLobby();
+});
+
+function handleEvents(events: SimEvent[]): void {
+  const active = transport;
+  if (!active) return;
+
+  for (const event of events) {
+    if (event.type === 'shot') {
+      const shooter = active.getPlayer(event.playerId);
+      if (shooter) {
+        effects.muzzle(muzzlePosition(shooter));
+        characterViews.get(shooter.id)?.kick(event.weaponId === 'shotgun' ? 1.1 : 0.65);
+      }
+      for (const ray of event.rays) {
+        effects.tracer(ray.origin, ray.end);
+        if (ray.targetId) effects.impact(ray.end);
+      }
+      if (event.playerId === active.localId) {
+        hud.onShoot();
+        audio.shot(event.weaponId);
+        const kick = event.weaponId === 'shotgun' ? 0.05 : event.weaponId === 'blade' ? 0.025 : 0.014;
+        recoil = Math.min(0.13, recoil + kick);
+        shake = Math.min(1, shake + 0.05);
+      }
+    } else if (event.type === 'hit') {
+      const victim = active.getPlayer(event.targetId);
+      effects.hitSpark(event.point, victim?.team === 0 ? 0xff4d6a : 0x4de6ff, event.damage > 20 ? 7 : 4);
+      if (event.playerId === active.localId) {
+        hud.hitmarker(event.killed);
+        audio.hit(event.killed);
+        shake = Math.min(1, shake + 0.06);
+      }
+      if (event.targetId === active.localId) {
+        hud.damage(event.damage);
+        audio.damage();
+        shake = Math.min(1, shake + 0.16 + event.damage * 0.006);
+      }
+    } else if (event.type === 'kill') {
+      const killer = active.getPlayer(event.killerId);
+      const victim = active.getPlayer(event.victimId);
+      if (killer && victim) hud.pushKill(killer, victim, event.weaponId);
+    } else if (event.type === 'heal' && event.playerId === active.localId) {
+      hud.heal(event.amount);
+      audio.heal();
+    } else if (event.type === 'jump' && event.playerId === active.localId) {
+      audio.jump();
+    } else if (event.type === 'slide' && event.playerId === active.localId) {
+      audio.slide();
+    } else if (event.type === 'reload' && event.playerId === active.localId) {
+      audio.reload();
+    } else if (event.type === 'switch' && event.playerId === active.localId) {
+      audio.switchSlot();
+    } else if (event.type === 'respawn' && event.playerId === active.localId) {
+      audio.respawn();
+      shake = Math.min(1, shake + 0.18);
+    }
+  }
+}
+
+let lastFrame = performance.now();
+
+function frame(nowMs: number): void {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, Math.max(0, (nowMs - lastFrame) / 1000));
+  lastFrame = nowMs;
+
+  const active = transport;
+  if (active && input.isLocked) {
+    active.advance(dt, () => input.sample());
+    handleEvents(active.eventLog());
+  }
+
+  const states = active ? active.renderStates(0.07) : [];
+  const local = active ? (states.find((p) => p.id === active.localId) ?? null) : null;
+
+  syncViews(states, dt);
+  if (active && local) {
+    placeCamera(local);
+
+    // Speed / slide FOV, a little lateral roll and landing dip: all visual.
+    const speed = Math.hypot(local.vel.x, local.vel.z);
+    const sprintBlend = clamp((speed - 6.2) / 3.4, 0, 1);
+    const targetFov = BASE_FOV + (local.sliding ? SLIDE_FOV : sprintBlend * SPRINT_FOV);
+    fov += (targetFov - fov) * Math.min(1, dt * 5);
+    if (Math.abs(fov - view.camera.fov) > 0.01) {
+      view.camera.fov = fov;
+      view.camera.updateProjectionMatrix();
+    }
+
+    if (local.onGround && !wasGrounded) shake = Math.min(1, shake + 0.14);
+    wasGrounded = local.onGround;
+
+    const right = rightFromYaw(local.yaw);
+    const lateral = local.vel.x * right.x + local.vel.z * right.z;
+    const roll = clamp(-lateral * 0.006, -0.035, 0.035);
+    const t = nowMs / 1000;
+    view.camera.rotation.z = roll + Math.sin(t * 31) * shake * 0.018;
+    view.camera.rotation.x += recoil + Math.sin(t * 53) * shake * 0.012;
+    view.camera.rotation.y += Math.sin(t * 47 + 1.3) * shake * 0.012;
+    view.camera.position.x += Math.sin(t * 61) * shake * 0.035;
+    view.camera.position.y += Math.sin(t * 44 + 0.8) * shake * 0.03;
+
+    hud.update(local, active.simTime);
+    hud.setRespawn(local.alive ? null : Math.max(0, local.respawnAt - active.simTime));
+  }
+
+  shake = Math.max(0, shake - dt * 2.4);
+  recoil *= Math.exp(-dt * 9);
+
+  const score = active ? active.latest().score : [0, 0];
+  hud.setScore(score[0], score[1]);
+  hud.tick(dt);
+  effects.update(dt);
+  view.renderer.render(view.scene, view.camera);
+}
+
+window.addEventListener('resize', () => {
+  view.camera.aspect = window.innerWidth / window.innerHeight;
+  view.camera.updateProjectionMatrix();
+  view.renderer.setSize(window.innerWidth, window.innerHeight, false);
+});
+
+resumeOnLoad();
+applyScreen();
+requestAnimationFrame(frame);
