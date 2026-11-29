@@ -1,0 +1,199 @@
+import type { PlayerState } from '../../shared/types';
+import { WEAPONS } from '../../shared/weapons';
+import { MOVE } from '../../shared/movement';
+import { clamp } from '../../shared/math';
+
+function must<T extends HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`HUD element #${id} is missing`);
+  return el as T;
+}
+
+interface SlotView {
+  root: HTMLElement;
+  name: HTMLElement;
+  count: HTMLElement;
+  sub: HTMLElement;
+  bar: HTMLElement;
+}
+
+/**
+ * Bottom-right inventory: four numbered slots, live counts, active slot
+ * highlighted, reload/cooldown bar on the active tile.
+ */
+export class Hud {
+  private slots: SlotView[] = [];
+  private healthFill = must('health-fill');
+  private healthValue = must('health-value');
+  private regenHint = must('regen-hint');
+  private scoreRed = must('score-red');
+  private scoreCyan = must('score-cyan');
+  private respawn = must('respawn');
+  private respawnCount = must('respawn-count');
+  private hitmarkerEl = must('hitmarker');
+  private crosshair = must('crosshair');
+  private slideFill = must('slide-fill');
+  private slideMeter = must('slide-meter');
+  private vignette = must('vignette');
+  private killfeed = must('killfeed');
+  private damageFlash = 0;
+  private hitTimer = 0;
+  private recoilTimer = 0;
+
+  constructor() {
+    const inventory = must('inventory');
+    for (let i = 0; i < 4; i++) {
+      const root = document.createElement('div');
+      root.className = 'slot';
+
+      const key = document.createElement('span');
+      key.className = 'slot-key';
+      key.textContent = String(i + 1);
+
+      const name = document.createElement('span');
+      name.className = 'slot-name';
+
+      const count = document.createElement('span');
+      count.className = 'slot-count';
+
+      const sub = document.createElement('span');
+      sub.className = 'slot-sub';
+
+      const barWrap = document.createElement('div');
+      barWrap.className = 'slot-bar';
+      const bar = document.createElement('i');
+      barWrap.appendChild(bar);
+
+      root.append(key, name, count, sub, barWrap);
+      inventory.appendChild(root);
+      this.slots.push({ root, name, count, sub, bar: bar });
+    }
+  }
+
+  update(p: PlayerState, now: number): void {
+    for (let i = 0; i < this.slots.length; i++) {
+      const slot = this.slots[i];
+      if (!slot) continue;
+      const def = WEAPONS[p.loadout[i]];
+      const active = i === p.activeSlot;
+
+      slot.root.classList.toggle('active', active);
+      slot.name.textContent = def ? def.name : 'EMPTY';
+
+      const ammo = Math.max(0, Math.floor(p.ammo[i] ?? 0));
+      if (!def) {
+        slot.count.textContent = '—';
+        slot.sub.textContent = '';
+      } else if (def.slotKind === 'gun') {
+        slot.count.textContent = String(ammo);
+        slot.sub.textContent = `/ ${Math.floor(p.reserve[i] ?? 0)}`;
+      } else if (def.slotKind === 'heal') {
+        slot.count.textContent = String(ammo);
+        slot.sub.textContent = 'CHARGES';
+      } else {
+        slot.count.textContent = '—';
+        slot.sub.textContent = 'MELEE';
+      }
+
+      let progress = 0;
+      if (def && active) {
+        if (def.slotKind === 'gun' && p.reloadEndsAt > now) {
+          progress = 1 - (p.reloadEndsAt - now) / (def.reloadMs / 1000);
+        } else if (def.slotKind === 'heal' && (p.nextFireAt[i] ?? 0) > now && def.cooldownMs > 0) {
+          progress = 1 - (p.nextFireAt[i] - now) / (def.cooldownMs / 1000);
+        } else if (def.slotKind === 'gun') {
+          progress = ammo / def.magSize;
+        }
+      }
+      slot.bar.style.width = `${clamp(progress, 0, 1) * 100}%`;
+      slot.bar.style.opacity = active ? '1' : '0.25';
+    }
+
+    const hp = clamp(p.health, 0, 100);
+    this.healthFill.style.width = `${hp}%`;
+    this.healthFill.classList.toggle('low', hp <= 30);
+    this.healthValue.textContent = String(Math.ceil(hp));
+    this.regenHint.classList.toggle('on', p.alive && hp < 100 && now - p.lastDamageAt >= MOVE.regenDelay);
+
+    const slideTotal = MOVE.slideDuration + MOVE.slideCooldown;
+    const ready = p.sliding ? 1 - clamp((p.slideEndsAt - now) / MOVE.slideDuration, 0, 1) : clamp(1 - (p.slideReadyAt - now) / slideTotal, 0, 1);
+    this.slideFill.style.width = `${(p.sliding ? 1 - ready : ready) * 100}%`;
+    this.slideMeter.classList.toggle('ready', !p.sliding && p.slideReadyAt <= now);
+
+    this.vignette.style.opacity = String(Math.min(0.52, this.damageFlash * 0.62 + (p.alive && hp <= 30 ? 0.1 : 0)));
+  }
+
+  setScore(red: number, cyan: number): void {
+    this.scoreRed.textContent = String(red);
+    this.scoreCyan.textContent = String(cyan);
+  }
+
+  setRespawn(seconds: number | null): void {
+    if (seconds === null) {
+      this.respawn.classList.add('hidden');
+      return;
+    }
+    this.respawn.classList.remove('hidden');
+    this.respawnCount.textContent = seconds.toFixed(1);
+  }
+
+  hitmarker(killed: boolean): void {
+    this.hitmarkerEl.classList.add('show');
+    this.hitmarkerEl.classList.toggle('kill', killed);
+    window.clearTimeout(this.hitTimer);
+    this.hitTimer = window.setTimeout(() => {
+      this.hitmarkerEl.classList.remove('show', 'kill');
+    }, 140);
+  }
+
+  onShoot(): void {
+    this.crosshair.classList.add('fire');
+    window.clearTimeout(this.recoilTimer);
+    this.recoilTimer = window.setTimeout(() => this.crosshair.classList.remove('fire'), 70);
+  }
+
+  damage(amount: number): void {
+    this.damageFlash = Math.min(0.85, this.damageFlash + amount * 0.006 + 0.06);
+  }
+
+  heal(amount: number): void {
+    this.pushFeed(`+${Math.round(amount)} HP`, 'heal');
+  }
+
+  pushKill(killer: PlayerState, victim: PlayerState, weaponId: string): void {
+    const line = document.createElement('div');
+    line.className = 'feed-line';
+
+    const k = document.createElement('span');
+    k.className = `feed-name t${killer.team}`;
+    k.textContent = killer.name;
+
+    const w = document.createElement('span');
+    w.className = 'feed-weapon';
+    w.textContent = WEAPONS[weaponId]?.name ?? '?';
+
+    const v = document.createElement('span');
+    v.className = `feed-name t${victim.team}`;
+    v.textContent = victim.name;
+
+    line.append(k, w, v);
+    this.pushFeedNode(line);
+  }
+
+  private pushFeed(text: string, cls: string): void {
+    const line = document.createElement('div');
+    line.className = `feed-line ${cls}`;
+    line.textContent = text;
+    this.pushFeedNode(line);
+  }
+
+  private pushFeedNode(line: HTMLElement): void {
+    this.killfeed.prepend(line);
+    while (this.killfeed.childElementCount > 4) this.killfeed.lastElementChild?.remove();
+    window.setTimeout(() => line.remove(), 5200);
+  }
+
+  tick(dt: number): void {
+    this.damageFlash = Math.max(0, this.damageFlash - dt * 1.7);
+  }
+}
