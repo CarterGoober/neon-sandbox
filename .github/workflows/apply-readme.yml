@@ -1,0 +1,56 @@
+name: apply readme deploy docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/apply-readme.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Patch README
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          path = 'README.md'
+          s = open(path, encoding='utf-8').read()
+
+          def swap(old, new):
+              global s
+              assert s.count(old) == 1, (old[:50], s.count(old))
+              s = s.replace(old, new)
+
+          swap(
+              '''- **Match end.** First to 15 eliminations wins; both clients get the final score
+          and a result screen. Leaving the queue is supported; the room cleans itself up.
+          ''',
+              '''- **Match end.** First to 15 eliminations wins; both clients get the final score
+          and a result screen. Leaving the queue is supported; the room cleans itself up.
+          - **Public-facing behaviour.** `GET /health` reports rooms, sessions and queued
+          players; per-address caps bound sockets and queue slots (only trusting
+          `X-Forwarded-For` when `TRUST_PROXY` is set); a peer that stops answering pings
+          is dropped; and `SIGTERM` refuses new play, closes clients with a going-away
+          frame and exits cleanly. `npm run net-smoke` checks every one of those.
+          ''',
+          )
+
+          open(path, 'w', encoding='utf-8').write(s)
+          print('match-end bullet added')
+          PY
+
+      - name: Commit
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -q .github/workflows/apply-readme.yml
+          git add README.md
+          git commit -m "Document the public-facing behaviour of the server"
+          git push
