@@ -13,7 +13,7 @@ export const MOVE = {
   walkSpeed: 6.2,
   sprintSpeed: 9.6,
   /** Running sideways is slower than running straight, backpedalling slower still. */
-  strafeScale: 0.8,
+  strafeScale: 0.88,
   backScale: 0.62,
   /** Push along the heading you already have; reversing uses brakeAccel. */
   groundAccel: 60,
@@ -26,10 +26,10 @@ export const MOVE = {
   /** Burst ceiling, reached only from full sprint speed. */
   slideSpeed: 16.5,
   /** A slide needs most of a sprint behind it, not a walk-up. */
-  slideMinSpeed: 9,
+  slideMinSpeed: 8.16,
   /** How fast the slide bleeds speed, m/s per second. */
-  slideDecel: 15,
-  slideEndSpeed: 6.5,
+  slideDecel: 13,
+  slideEndSpeed: 7.5,
   /** Share of the way toward the wish direction per second while sliding. */
   slideSteerRate: 7,
   slideDuration: 0.6,

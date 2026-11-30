@@ -155,10 +155,10 @@ scripts/               headless measurement, simulation and network checks
 
 ```
 sprint distance over 0.6s:            5.760 m
-slide  distance over 0.6s:            7.050 m
-slide / sprint ratio:                 1.224x
-sprint speed: forward 9.600 m/s   strafe 7.680 m/s   backpedal 5.952 m/s
-walk   speed: forward 6.200 m/s   strafe 4.960 m/s   backpedal 3.844 m/s
+slide  distance over 0.6s:            7.430 m
+slide / sprint ratio:                 1.290x
+sprint speed: forward 9.600 m/s   strafe 8.448 m/s   backpedal 5.952 m/s
+walk   speed: forward 6.200 m/s   strafe 5.456 m/s   backpedal 3.844 m/s
 jump peak height: 1.170 m     airtime: 0.567 s
 slide cooldown blocks immediate re-slide: yes
 slide from a standstill is refused: yes
@@ -179,10 +179,10 @@ PASS  shot origin never starts inside geometry  576 poses tested, 0 inside solid
 PASS  a client that stops sending input stops moving and firing
                                                  walked 2.9 m, then 0.00 m and 0 shots
 PASS  forward, strafe and backpedal have distinct top speeds
-                                                 forward 9.60 > strafe 7.68 > back 5.95 m/s
+                                                 forward 9.60 > strafe 8.45 > back 5.95 m/s
 PASS  a slide needs sprint momentum to start      0 slides started from a standstill in 0.1s
 PASS  a slide keeps the direction you were running
-                                                 direction retained 1.00, run 9.60 -> slide 16.00 m/s
+                                                 direction retained 1.00, run 9.60 -> slide 16.07 m/s
 ```
 
 `npm run net-smoke` — 33/33 checks pass against the real server. Seventeen cover
