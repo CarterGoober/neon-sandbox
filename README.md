@@ -214,6 +214,11 @@ so a duel is never cut off mid-match.
 The server runs TypeScript directly through `tsx`, which is a dev dependency, so
 the runtime stage installs it too with a plain `npm ci`.
 
+The container starts node itself rather than going through `npm run`: npm, as
+PID 1, does not pass the stop signal on to its child, so `fly deploy` would
+SIGKILL the server at the end of the grace period instead of letting it close
+its clients. Fly sends `SIGINT` by default and the server handles both.
+
 ```dockerfile
 FROM node:20-slim AS build
 WORKDIR /app
@@ -232,7 +237,7 @@ COPY server ./server
 COPY src ./src
 COPY tsconfig.json ./
 EXPOSE 8080
-CMD ["npm", "run", "server"]
+CMD ["node", "--import", "tsx", "server/index.ts"]
 ```
 
 ```gitignore
@@ -244,6 +249,7 @@ dist
 ```toml
 app = "neon-sandbox-yourname"
 primary_region = "iad"
+kill_timeout = "10s"
 
 [env]
   PORT = "8080"
