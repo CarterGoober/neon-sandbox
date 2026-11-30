@@ -14,7 +14,7 @@ import { DEFAULT_LOADOUT, WEAPONS, initialAmmo } from './weapons';
 import { MOVE, stepMovement } from './movement';
 import { cameraPose, gunDamage, meleeHits, spreadDirection, traceShot } from './combat';
 import { distance, mulberry32, v3 } from './math';
-import { BotBrain } from './bots';
+import { BotBrain, type BotDifficulty } from './bots';
 
 export const TICK_RATE = 30;
 export const RESPAWN_DELAY = 3;
@@ -31,6 +31,8 @@ export interface AddPlayerOptions {
   name: string;
   team: number;
   isBot?: boolean;
+  /** Which tier this bot plays at. Defaults to hard, the original brain. */
+  difficulty?: BotDifficulty;
   loadout?: string[];
   styleId?: string;
 }
@@ -118,7 +120,10 @@ export class Match {
 
     this.players.push(player);
     if (player.isBot) {
-      this.bots.set(player.id, new BotBrain(mulberry32((this.rng() * 0xffffffff) >>> 0)));
+      this.bots.set(
+        player.id,
+        new BotBrain(mulberry32((this.rng() * 0xffffffff) >>> 0), opts.difficulty ?? 'hard'),
+      );
     }
     this.events.push({ type: 'respawn', playerId: player.id });
     return player;

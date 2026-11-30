@@ -9,6 +9,7 @@ import { InputController } from './input';
 import { LocalTransport } from './net/local';
 import { SocketTransport, type DuelEvents } from './net/socket';
 import { HostTransport } from './net/host';
+import type { BotDifficulty } from '../shared/bots';
 import { GuestTransport } from './net/guest';
 import { hostLink, guestLink, type GuestLink, type HostLink } from './net/webrtc';
 import type { Link } from './net/link';
@@ -41,6 +42,9 @@ const panelTag = startScreen?.querySelector('.tag') as HTMLElement | null;
 const playButton = document.getElementById('play-button') as HTMLButtonElement | null;
 const quickMatchButton = document.getElementById('quick-match') as HTMLButtonElement | null;
 const practiceButton = document.getElementById('practice') as HTMLButtonElement | null;
+const difficultyButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>('#difficulty button[data-difficulty]'),
+);
 const callsignInput = document.getElementById('callsign') as HTMLInputElement | null;
 const hostOnlineButton = document.getElementById('host-online') as HTMLButtonElement | null;
 const joinOnlineButton = document.getElementById('join-online') as HTMLButtonElement | null;
@@ -64,6 +68,17 @@ let shake = 0;
 let recoil = 0;
 let fov = BASE_FOV;
 let wasGrounded = true;
+let botDifficulty: BotDifficulty = 'medium';
+
+/** Difficulty is chosen in the lobby and applied to every bot of the next match. */
+function setDifficulty(next: BotDifficulty): void {
+  botDifficulty = next;
+  for (const button of difficultyButtons) {
+    const on = button.dataset.difficulty === next;
+    button.classList.toggle('selected', on);
+    button.setAttribute('aria-pressed', String(on));
+  }
+}
 
 function show(element: HTMLElement | null, visible: boolean): void {
   element?.classList.toggle('hidden', !visible);
@@ -251,9 +266,10 @@ function startPractice(): void {
       { id: 'bot-null7', name: 'NULL-7', team: 1 },
       { id: 'bot-kiln', name: 'KILN', team: 1 },
     ],
+    difficulty: botDifficulty,
   });
   activate(next);
-  if (modeLabel) modeLabel.textContent = '2V2 SKIRMISH';
+  if (modeLabel) modeLabel.textContent = `2V2 SKIRMISH · ${botDifficulty.toUpperCase()}`;
   setNet('LOCAL SIM');
   seedAim();
   audio.ensure();
@@ -506,6 +522,14 @@ practiceButton?.addEventListener('click', (event) => {
   event.stopPropagation();
   startPractice();
 });
+
+for (const button of difficultyButtons) {
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const value = button.dataset.difficulty;
+    if (value === 'easy' || value === 'medium' || value === 'hard') setDifficulty(value);
+  });
+}
 
 resultButton?.addEventListener('click', (event) => {
   event.stopPropagation();

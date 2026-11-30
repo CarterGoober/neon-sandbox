@@ -1,4 +1,5 @@
 import type { Arena } from '../../shared/arena';
+import type { BotDifficulty } from '../../shared/bots';
 import { Match, TICK_RATE } from '../../shared/match';
 import type { InputFrame, PlayerState, SimEvent, Snapshot } from '../../shared/types';
 import { bracketSnapshots, interpolatePlayer } from './interpolation';
@@ -9,6 +10,8 @@ export interface LocalTransportOptions {
   name: string;
   team: number;
   bots: Array<{ id: string; name: string; team: number }>;
+  /** Tier every bot in this practice match plays at. */
+  difficulty?: BotDifficulty;
 }
 
 /**
@@ -29,7 +32,13 @@ export class LocalTransport implements Transport {
     this.localId = options.id;
     this.match.addPlayer({ id: options.id, name: options.name, team: options.team });
     for (const bot of options.bots) {
-      this.match.addPlayer({ id: bot.id, name: bot.name, team: bot.team, isBot: true });
+      this.match.addPlayer({
+        id: bot.id,
+        name: bot.name,
+        team: bot.team,
+        isBot: true,
+        difficulty: options.difficulty,
+      });
     }
     this.match.drainEvents();
     this.snapshots.push(this.match.snapshot());

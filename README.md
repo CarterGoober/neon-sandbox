@@ -42,7 +42,8 @@ answer. The host's tab runs the match and the guest plays from it. With
 `npm run server` running, **SERVER DUEL** in two tabs is the hosted version of the
 same duel and needs no code exchange. **PRACTICE VS BOTS** starts the offline 2v2
 skirmish (VEX on your side, NULL-7 and KILN against you) with the same simulation
-run in the tab.
+run in the tab. **EASY / MEDIUM / HARD** above the button pick the bot tier;
+MEDIUM is the default, HARD is the brain as tuned below.
 
 To serve the built client and the socket from one process:
 
@@ -57,6 +58,7 @@ npm run server     # http://localhost:8080, PORT=<port> to override
 | `npm run typecheck` | `tsc --noEmit` only |
 | `npm run server` | Authoritative room server (WebSocket at `/ws`, serves `dist/` if built) |
 | `npm run measure` | Headless measurement of slide vs sprint, jump arc, cooldowns |
+| `npm run difficulty-bench` | Headless difficulty tiers: pressure, head-to-head, jump and swap cadence |
 | `npm run smoke` | Headless combat/bot/cover checks against the shared sim |
 | `npm run peer-smoke` | Headless host/guest peer duel over an in-memory link |
 | `npm run net-smoke` | Headless two-client network checks against the real server |
@@ -168,12 +170,34 @@ probes for walls before it walks. Each bot rolls its own reaction time, turn rat
 and burst pattern, reloads an empty magazine, heals when hurt and out of the
 fight, and slides to close a long gap.
 
-It moves and swaps weapons the way the situation asks: it jumps to break the aim
-line when it is taking fire, hops up ledges too tall to walk up but low enough to
+It moves and swaps weapons the way the situation asks: it jumps when a shot lands
+while it is already moving, vaults ledges too tall to walk up but low enough to
 clear, draws the blade under 3.4 m, and brings the shotgun out inside 6.5 m and
-keeps it out to 8 m instead of flicking back to the rifle for a tick. Measured
-over two minutes of bot-versus-bot: 42-63 jumps and 24-31 weapon switches per bot,
-with the rifle out 70-82 % of the time and the shotgun most of the rest.
+keeps it out to 8 m instead of flicking back to the rifle for a tick. A dodge
+jump also turns the strafe over, so it is a direction change rather than a hop on
+the spot, and every weapon stays out for a beat before another can replace it -
+including the patch kit, which is held while the bot is patching up and dropped
+the moment an enemy can see it. Measured over two minutes of bot-versus-bot:
+15.5-16.8 jumps and 8.8-16.5 weapon swaps per bot, 7-8 % of its time airborne,
+rifle out 69-85 % of the time.
+
+### Difficulty
+
+**EASY / MEDIUM / HARD** in the lobby set the tier for every bot in a practice
+match. All three run the same perception, movement, weapons and line-of-sight
+rules; a tier only changes reaction time, aim jitter, turn rate, burst
+discipline, aggression and how readily it commits to close-range weapons.
+
+| Tier | First hit, strafing target at 12 m | Accuracy, still target at 12 m | Damage in a 120 s duel (6 seeds) |
+| --- | --- | --- | --- |
+| EASY | 2.83 s | 47 % | 417-443 |
+| MEDIUM | 1.08 s | 52 % | 734-883 |
+| HARD | 0.38 s | 60 % | 1590-1862 |
+
+Head-to-head in the real arena, six 120 s seeds in each direction: HARD beat
+MEDIUM 10/12 (9.3-4.7 and 11.7-3.8 kills), MEDIUM beat EASY 6/6 (9.5-2.3), HARD
+beat EASY 6/6 (9.2-1.8). Same-tier mirrors split 2/6 and 3/6, so the tier gap is
+larger than the side bias.
 
 Head-to-head against the previous brain, five 120 s matches in the real arena,
 both players driven by the respective brain:
@@ -235,7 +259,7 @@ slide cooldown blocks immediate re-slide: yes
 slide from a standstill is refused: yes
 ```
 
-`npm run smoke` — 27/27 checks pass, including the cover, movement and bot regressions:
+`npm run smoke` — 29/29 checks pass, including the cover, movement, difficulty and bot regressions:
 
 ```
 PASS  fire rate limited to weapon rpm           10 shots in the first 1.0s (rifle 640 rpm)
@@ -256,17 +280,20 @@ PASS  a slide keeps the direction you were running
                                                  direction retained 1.00, run 9.60 -> slide 16.07 m/s
 PASS  a full sprint strafe can slide             strafe 8.45 m/s vs gate 8.16, sliding true
 PASS  a sprint backpedal cannot slide            backpedal 5.95 m/s vs gate 8.16, sliding false
-PASS  bot leads a sprinting, strafing target    34 hits in 10s against a target moving at 8.4 m/s
+PASS  bot leads a sprinting, strafing target    21 hits in 10s against a target moving at 8.4 m/s
 PASS  bot empties a magazine and reloads        46 shots, 1 reloads in 8s
 PASS  bot draws the blade at point blank        6 blade swings inside 2.4 m
 PASS  bot slides to close a long gap            1 slides while chasing from 27 m
 PASS  bot patches up when hurt and out of the fight 1 heals at 40 HP
 PASS  bot never fires through cover, and does fire when clear
                                                 0 shots at a walled target, 4 once it was visible
-PASS  two bots duel to a score                  6 kills in 40s, 5-1 (moved 24.9 / 24.0 m)
+PASS  two bots duel to a score                  5 kills in 40s, 1-4 (moved 25.3 / 34.1 m)
 PASS  bot jumps to break the aim line           1 jumps under fire in 4s
 PASS  bot switches to its close-range weapon and keeps it out
                                                 60 of 60 ticks holding the shotgun at 6 m
+PASS  harder bots are measurably sharper         hits at 12 m: easy 25.7, medium 26.7, hard 32.3;
+                                                first hit 1.37s -> 1.29s -> 0.48s
+PASS  every difficulty still fights              easy landed 25.7 hits in 20 s
 ```
 
 `npm run net-smoke` — 33/33 checks pass against the real server. Seventeen cover

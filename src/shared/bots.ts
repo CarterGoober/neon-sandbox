@@ -36,6 +36,91 @@ interface WeaponChoice {
   heal: boolean;
 }
 
+export type BotDifficulty = 'easy' | 'medium' | 'hard';
+
+export const BOT_DIFFICULTIES: readonly BotDifficulty[] = ['easy', 'medium', 'hard'];
+
+/**
+ * A difficulty is a set of numbers, not a second brain: every tier perceives,
+ * moves, aims, fires and switches through the same code, so easy is a slower
+ * opponent rather than an opponent playing by different rules.
+ */
+interface SkillProfile {
+  /** Seconds between seeing a target and being cleared to shoot it. */
+  reaction: [number, number];
+  /** Multiplier on the base aim jitter; lower is straighter. */
+  aimError: [number, number];
+  /** Radians per second the aim rig can turn. */
+  turnRate: number;
+  /** Share of the travel lead a good player applies. */
+  lead: number;
+  burst: [number, number];
+  rest: [number, number];
+  aggression: [number, number];
+  /** Chance to dodge-jump a fresh hit, and the gap enforced afterwards. */
+  jumpChance: number;
+  jumpCooldown: number;
+  slideChance: number;
+  bladeRange: number;
+  shotgunRange: number;
+  /** Health at which spending the patch kit is worth it. */
+  healHealth: number;
+  /** Minimum time on a weapon before a better one may replace it. */
+  switchHold: number;
+}
+
+/** `hard` is the brain exactly as it was tuned; the others relax it. */
+const SKILL: Record<BotDifficulty, SkillProfile> = {
+  easy: {
+    reaction: [0.75, 1.15],
+    aimError: [3.2, 4.6],
+    turnRate: 3.0,
+    lead: 0.15,
+    burst: [0.25, 0.5],
+    rest: [0.6, 1.2],
+    aggression: [0.25, 0.5],
+    jumpChance: 0.08,
+    jumpCooldown: 4.8,
+    slideChance: 0.1,
+    bladeRange: 2.4,
+    shotgunRange: 4.0,
+    healHealth: 30,
+    switchHold: 1.3,
+  },
+  medium: {
+    reaction: [0.45, 0.75],
+    aimError: [1.7, 2.5],
+    turnRate: 4.8,
+    lead: 0.5,
+    burst: [0.4, 0.75],
+    rest: [0.45, 0.8],
+    aggression: [0.35, 0.7],
+    jumpChance: 0.18,
+    jumpCooldown: 4.0,
+    slideChance: 0.28,
+    bladeRange: 2.9,
+    shotgunRange: 5.5,
+    healHealth: 40,
+    switchHold: 1.1,
+  },
+  hard: {
+    reaction: [0.2, 0.45],
+    aimError: [0.65, 1.2],
+    turnRate: 7.4,
+    lead: 1,
+    burst: [0.55, 1.05],
+    rest: [0.2, 0.45],
+    aggression: [0.45, 0.95],
+    jumpChance: 0.28,
+    jumpCooldown: 3.4,
+    slideChance: 0.55,
+    bladeRange: 3.4,
+    shotgunRange: 6.5,
+    healHealth: 55,
+    switchHold: 0.85,
+  },
+};
+
 /** Distance bands the bot reasons in, in metres. */
 const CLOSE = 4.6;
 const MID = 9.5;
@@ -70,6 +155,8 @@ export class BotBrain {
 
   private nextJumpAt = 0;
   private nextSlideAt = 0;
+  private nextSwapAt = 0;
+  private healHoldUntil = 0;
   private detourUntil = 0;
   private detourAngle = 0;
   private nextMoveCheckAt = 0;
@@ -77,15 +164,25 @@ export class BotBrain {
   private patrol: { x: number; z: number } | null = null;
   private patrolUntil = 0;
 
-  /** Per-bot personality, so a skirmish is not three identical opponents. */
+  private readonly skill: SkillProfile;
+
+  /** Per-bot personality inside the difficulty band, so a squad is not three
+   *  identical opponents. */
   private readonly reaction: number;
-  private readonly aimSkill: number;
+  private readonly aimJitter: number;
   private readonly aggression: number;
 
-  constructor(private rng: () => number) {
-    this.reaction = 0.2 + rng() * 0.25;
-    this.aimSkill = 0.65 + rng() * 0.55;
-    this.aggression = 0.45 + rng() * 0.5;
+  constructor(
+    private rng: () => number,
+    readonly difficulty: BotDifficulty = 'hard',
+  ) {
+    this.skill = SKILL[difficulty] ?? SKILL.hard;
+    const [reactionMin, reactionMax] = this.skill.reaction;
+    const [errorMin, errorMax] = this.skill.aimError;
+    const [aggressionMin, aggressionMax] = this.skill.aggression;
+    this.reaction = reactionMin + rng() * (reactionMax - reactionMin);
+    this.aimJitter = errorMin + rng() * (errorMax - errorMin);
+    this.aggression = aggressionMin + rng() * (aggressionMax - aggressionMin);
   }
 
   think(
@@ -124,7 +221,7 @@ export class BotBrain {
     // Aim at where the target will be, not where it is. Hitscan removes the
     // need to lead for travel time, but a human still leads the turn and the
     // reaction, so a moving target is led by roughly a tenth of a second.
-    const lead = clamp(dist / 70, 0.02, 0.12);
+    const lead = clamp(dist / 70, 0.02, 0.12) * this.skill.lead;
     const aimPoint: Vec3 = visible
       ? {
           x: target.pos.x + target.vel.x * lead,
@@ -140,13 +237,13 @@ export class BotBrain {
       // Error grows with how fast the target is moving, so strafing is a real
       // defence instead of decoration; it does not grow with range, because a
       // bot that cannot hit at 20 m is just free points.
-      const scale = 0.042 * this.aimSkill * (1 + clamp(targetSpeed / 12, 0, 0.9));
+      const scale = 0.042 * this.aimJitter * (1 + clamp(targetSpeed / 12, 0, 0.9));
       this.aimErrorYaw = (this.rng() - 0.5) * scale;
       this.aimErrorPitch = (this.rng() - 0.5) * scale * 0.6;
     }
 
     const want = aimAnglesAt(self, aimPoint, arena);
-    const turn = 7.4 * dt;
+    const turn = this.skill.turnRate * dt;
     const yaw = self.yaw + clamp(angleDelta(self.yaw, want.yaw + this.aimErrorYaw), -turn, turn);
     const pitch = self.pitch + clamp(angleDelta(self.pitch, want.pitch + this.aimErrorPitch), -turn, turn);
 
@@ -160,7 +257,7 @@ export class BotBrain {
       this.strafe = this.rng() > 0.5 ? 1 : -1;
     }
 
-    const choice = this.pickWeapon(self, dist, visible, now);
+    const choice = this.holdWeapon(self, this.pickWeapon(self, dist, visible, now), now);
 
     // --- where to go -------------------------------------------------------
     let moveX = 0;
@@ -284,8 +381,10 @@ export class BotBrain {
 
     // --- when to fire ------------------------------------------------------
     if (now >= this.burstEnd && now >= this.restEnd) {
-      this.burstEnd = now + 0.55 + this.rng() * 0.5;
-      this.restEnd = this.burstEnd + 0.2 + this.rng() * 0.25;
+      const [burstMin, burstMax] = this.skill.burst;
+      const [restMin, restMax] = this.skill.rest;
+      this.burstEnd = now + burstMin + this.rng() * (burstMax - burstMin);
+      this.restEnd = this.burstEnd + restMin + this.rng() * (restMax - restMin);
     }
 
     const reacted = this.acquireAt >= 0 && now - this.acquireAt > this.reaction;
@@ -296,6 +395,10 @@ export class BotBrain {
     let fire = false;
     if (choice.heal) {
       fire = now >= (self.nextFireAt[choice.slot] ?? 0);
+      // Keep the kit out for a beat after using it. The heal itself resolves in
+      // one tick, so without this the bot flashes the medkit and is back on the
+      // rifle before anyone can read the swap as "he is patching up".
+      if (fire) this.healHoldUntil = now + 0.7;
     } else if (choice.kind === 'melee') {
       fire = visible && dist <= 3.0 && aligned && reacted;
     } else {
@@ -308,13 +411,19 @@ export class BotBrain {
     // looks like it is glued to the floor.
     let jump = false;
     if (self.onGround && now >= this.nextJumpAt) {
-      const underFire = now - self.lastDamageAt < 0.6;
-      if (visible && underFire && dist < 16 && this.rng() < 0.4) {
+      // Only a fresh hit, and only while already moving: a bot that hops every
+      // cooldown in place reads as a bug, not as a dodge.
+      const freshHit = now - self.lastDamageAt < 0.25;
+      if (visible && freshHit && dist < 16 && wantsMove && this.rng() < this.skill.jumpChance) {
         jump = true;
-        this.nextJumpAt = now + 2.2;
+        // Turning the strafe over on the way up makes it a direction change, so
+        // the jump actually breaks the aim line instead of going straight up.
+        this.strafe = -this.strafe;
+        this.nextStrafeAt = now + 0.6;
+        this.nextJumpAt = now + this.skill.jumpCooldown * (0.85 + this.rng() * 0.35);
       } else if (wantsMove && this.ledgeAhead(self, arena, moveX, moveZ)) {
         jump = true;
-        this.nextJumpAt = now + 1.6;
+        this.nextJumpAt = now + 1.8;
       }
     }
 
@@ -329,9 +438,9 @@ export class BotBrain {
     ) {
       const closing = dist > MID && dist < 24;
       const escaping = dist < CLOSE;
-      if ((closing || escaping) && this.rng() > 0.45) {
+      if ((closing || escaping) && this.rng() < this.skill.slideChance) {
         slide = true;
-        this.nextSlideAt = now + 0.8;
+        this.nextSlideAt = now + 1.2;
       }
     }
 
@@ -386,7 +495,18 @@ export class BotBrain {
     const medkit = self.loadout.indexOf('medkit');
     if (
       medkit >= 0 &&
-      self.health <= 55 &&
+      self.activeSlot === medkit &&
+      now < this.healHoldUntil &&
+      (self.ammo[medkit] ?? 0) > 0 &&
+      // Only while it is still safe to be patching up: the moment an enemy can
+      // see this bot, the kit goes away and the rifle comes back.
+      (!visible || dist > 12)
+    ) {
+      return { slot: medkit, kind: 'heal', heal: true };
+    }
+    if (
+      medkit >= 0 &&
+      self.health <= this.skill.healHealth &&
       (self.ammo[medkit] ?? 0) > 0 &&
       now >= (self.nextFireAt[medkit] ?? 0) &&
       (!visible || dist > 12)
@@ -395,14 +515,17 @@ export class BotBrain {
     }
 
     const blade = self.loadout.indexOf('blade');
-    // Drawn slightly outside swing range so the swap is committed to rather than
-    // flickering on and off for one tick.
-    if (blade >= 0 && visible && dist < 3.4) return { slot: blade, kind: 'melee', heal: false };
+    // Drawn slightly outside swing range, and kept out a little further than
+    // that, so the swap is committed to rather than flickering for one tick.
+    const holdBlade = self.activeSlot === blade && dist < this.skill.bladeRange + 0.8;
+    if (blade >= 0 && visible && (dist < this.skill.bladeRange || holdBlade)) {
+      return { slot: blade, kind: 'melee', heal: false };
+    }
 
     const shotgun = self.loadout.indexOf('shotgun');
     const shotgunReady = shotgun >= 0 && (self.ammo[shotgun] ?? 0) > 0;
-    const holdShotgun = self.activeSlot === shotgun && dist < 8;
-    if (shotgunReady && visible && (dist < 6.5 || holdShotgun)) {
+    const holdShotgun = self.activeSlot === shotgun && dist < this.skill.shotgunRange + 1.5;
+    if (shotgunReady && visible && (dist < this.skill.shotgunRange || holdShotgun)) {
       return { slot: shotgun, kind: 'gun', heal: false };
     }
 
@@ -410,6 +533,27 @@ export class BotBrain {
     if (rifle < 0) return { slot: 0, kind: 'gun', heal: false };
     if ((self.ammo[rifle] ?? 0) === 0 && shotgunReady) return { slot: shotgun, kind: 'gun', heal: false };
     return { slot: rifle, kind: 'gun', heal: false };
+  }
+
+  /**
+   * Keep a weapon out for a beat after it is drawn. Without this, a target
+   * drifting across a range band swaps back and forth every few frames - the
+   * swap never becomes a readable decision, it is just flicker.
+   */
+  private holdWeapon(self: PlayerState, choice: WeaponChoice, now: number): WeaponChoice {
+    if (choice.slot === self.activeSlot || choice.heal) return choice;
+    if (now >= this.nextSwapAt) {
+      this.nextSwapAt = now + this.skill.switchHold;
+      return choice;
+    }
+    const def = WEAPONS[self.loadout[self.activeSlot] ?? ''];
+    // Never cling to an empty gun or a half-spent heal just to avoid a swap.
+    if (!def || def.slotKind === 'heal' || (self.ammo[self.activeSlot] ?? 0) <= 0) return choice;
+    return {
+      slot: self.activeSlot,
+      kind: def.slotKind === 'melee' ? 'melee' : 'gun',
+      heal: false,
+    };
   }
 
   /** Reload behind cover or at range, never mid-duel in the open. */

@@ -675,6 +675,44 @@ canvas#game {
   gap: 8px;
 }
 
+#difficulty {
+  display: grid;
+  grid-template-columns: auto repeat(3, 1fr);
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+#difficulty .caption {
+  font-size: 9px;
+  letter-spacing: 0.24em;
+  color: rgba(18, 16, 20, 0.45);
+}
+
+#difficulty button {
+  padding: 8px 0;
+  font-family: inherit;
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  color: rgba(18, 16, 20, 0.55);
+  background: transparent;
+  border: 1px solid rgba(18, 16, 20, 0.16);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+#difficulty button:hover {
+  border-color: var(--red);
+  color: var(--red-deep);
+}
+
+#difficulty button.selected {
+  color: #fff;
+  background: var(--red);
+  border-color: var(--red);
+}
+
 #quick-match {
   width: 100%;
   padding: 13px 0;
@@ -688,6 +726,10 @@ canvas#game {
   cursor: pointer;
   box-shadow: 0 0 26px rgba(255, 47, 77, 0.4);
   transition: transform 100ms ease, box-shadow 120ms ease;
+}
+
+#peer-box.hidden {
+  display: none;
 }
 
 #peer-box {

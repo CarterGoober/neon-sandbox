@@ -1,4 +1,5 @@
 import { createSandboxArena } from '../src/shared/arena';
+import type { BotDifficulty } from '../src/shared/bots';
 import { aimAnglesAt, cameraPose, pointInAabb, traceShot } from '../src/shared/combat';
 import { Match } from '../src/shared/match';
 import { MOVE, stepMovement } from '../src/shared/movement';
@@ -552,6 +553,54 @@ function input(partial: Partial<InputFrame>): InputFrame {
     'bot switches to its close-range weapon and keeps it out',
     shotgunSlot >= 0 && shotgunTicks >= 10,
     `${shotgunTicks} of 60 ticks holding the shotgun at 6 m`,
+  );
+
+  // Difficulty has to reach the brain, and the tiers have to actually separate:
+  // a stationary target at 12 m is the cleanest read on reaction time and aim.
+  const againstPost = (tier: BotDifficulty, seed: number) => {
+    const m = new Match(flat, seed);
+    const shooterBot = m.addPlayer({ id: 'bot', name: 'BOT', team: 1, isBot: true, difficulty: tier });
+    const post = m.addPlayer({ id: 'post', name: 'POST', team: 0 });
+    shooterBot.pos = { x: 0, y: 0, z: 0 };
+    shooterBot.vel = { x: 0, y: 0, z: 0 };
+    post.pos = { x: 0, y: 0, z: 12 };
+    post.vel = { x: 0, y: 0, z: 0 };
+    m.drainEvents();
+    let hits = 0;
+    let firstHit = -1;
+    for (let i = 0; i < 30 * 20; i++) {
+      m.setInput('post', input({ yaw: Math.PI }));
+      m.tick(DT);
+      post.health = 5000;
+      for (const event of m.drainEvents()) {
+        if (event.type !== 'hit' || event.playerId !== 'bot') continue;
+        hits++;
+        if (firstHit < 0) firstHit = i / 30;
+      }
+    }
+    return { hits, firstHit };
+  };
+  // One seed is noisy for shot counts, so each tier is averaged over three.
+  const measure = (tier: BotDifficulty) => {
+    const runs = [909, 910, 911].map((seed) => againstPost(tier, seed));
+    return {
+      hits: (runs[0].hits + runs[1].hits + runs[2].hits) / 3,
+      firstHit: (runs[0].firstHit + runs[1].firstHit + runs[2].firstHit) / 3,
+    };
+  };
+  const easyPost = measure('easy');
+  const mediumPost = measure('medium');
+  const hardPost = measure('hard');
+  check(
+    'harder bots are measurably sharper',
+    hardPost.hits > easyPost.hits * 1.15 && hardPost.firstHit < easyPost.firstHit * 0.6,
+    `hits at 12 m: easy ${easyPost.hits.toFixed(1)}, medium ${mediumPost.hits.toFixed(1)}, hard ${hardPost.hits.toFixed(1)};` +
+      ` first hit ${easyPost.firstHit.toFixed(2)}s -> ${mediumPost.firstHit.toFixed(2)}s -> ${hardPost.firstHit.toFixed(2)}s`,
+  );
+  check(
+    'every difficulty still fights',
+    easyPost.hits >= 5,
+    `easy landed ${easyPost.hits.toFixed(1)} hits in 20 s`,
   );
 }
 

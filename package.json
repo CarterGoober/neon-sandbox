@@ -14,6 +14,7 @@
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "typecheck": "tsc --noEmit",
     "measure": "tsx scripts/measure-movement.ts",
+    "difficulty-bench": "tsx scripts/difficulty-bench.ts",
     "smoke": "tsx scripts/smoke-sim.ts",
     "peer-smoke": "tsx scripts/peer-smoke.ts",
     "net-smoke": "tsx scripts/net-smoke.ts"
