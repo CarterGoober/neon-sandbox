@@ -193,6 +193,9 @@ rather than in any one transport.
 The death camera frames the middle of the fallen body (it topples forward from the
 feet), picked from ten sides around the corpse so nobody stands between the lens
 and the body, and it climbs to a steeper look-down when someone is on top of it.
+The whole shot - side, height, distance - is computed once when the death starts
+and then held unchanged for the burial beat, so it cannot snap or drift if the
+killer circles the body.
 The spectator camera is a wider over-the-shoulder orbit around the teammate, so you
 see what they are aiming at instead of a close-up of their back. Both walk their boom
 out from the body and stop before the first wall, crate or dais - a death hard against
@@ -308,8 +311,8 @@ slide cooldown blocks immediate re-slide: yes
 slide from a standstill is refused: yes
 ```
 
-`npm run smoke` — 35/35 checks pass, including the round rules, cover, movement,
-difficulty and bot regressions:
+`npm run smoke` — 36/36 checks pass, including the round rules, camera placement,
+cover, movement, difficulty and bot regressions:
 
 ```
 PASS  fire rate limited to weapon rpm           10 shots in the first 1.0s (rifle 640 rpm)
@@ -351,6 +354,8 @@ PASS  the next round resets everyone            round 2, you alive true at 100 H
 PASS  no respawn while the round is live         alive false, phase live after 4 s dead
 PASS  the last player down loses the round      rounds 1-1, phase intermission
 PASS  two round wins take the match             over, rounds 2-1 after 3
+PASS  death and spectate cameras stay out of solids
+                                                9256 camera placements, closest 0.30 m from any solid
 ```
 
 `npm run net-smoke` — 34/34 checks pass against the real server. Eighteen cover

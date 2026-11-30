@@ -16,8 +16,9 @@ import type { Link } from './net/link';
 import type { Transport } from './net/transport';
 import { GameAudio } from './audio';
 import { cameraPose, eyePosition, muzzlePosition } from '../shared/combat';
-import { clamp, forwardFromYawPitch, rightFromYaw } from '../shared/math';
-import type { PlayerState, SimEvent, Vec3 } from '../shared/types';
+import { burialShot, spectateAngle, spectateShot, type CameraShot } from '../shared/camera';
+import { clamp, rightFromYaw } from '../shared/math';
+import type { PlayerState, SimEvent } from '../shared/types';
 
 const BASE_FOV = 78;
 const SPRINT_FOV = 3;
@@ -27,8 +28,6 @@ const TOKEN_KEY = 'neon.token';
 const PRACTICE_INTERMISSION = 3.4;
 /** How long the camera stays on your own body before spectating takes over. */
 const BURIAL_HOLD_MS = 3000;
-/** Lens radius kept out of solids when the death or spectate camera is placed. */
-const CAMERA_CLEARANCE = 0.3;
 
 const canvas = document.getElementById('game') as HTMLCanvasElement | null;
 if (!canvas) throw new Error('Game canvas is missing');
@@ -82,6 +81,10 @@ let practiceFormat: '1v1' | '2v2' = '2v2';
 /** Corpse we are holding the camera on, and when the burial beat ends. */
 let bodyCamId: string | null = null;
 let bodyCamUntil = 0;
+/** The burial shot, latched once when the death starts and never re-aimed. */
+let burial: CameraShot | null = null;
+let spectateId: string | null = null;
+let spectateYaw = 0;
 
 /** Difficulty is chosen in the lobby and applied to every bot of the next match. */
 function setDifficulty(next: BotDifficulty): void {
@@ -220,167 +223,9 @@ function placeCamera(local: PlayerState): void {
   if (self) self.root.visible = camDistance > 1.15;
 }
 
-function cameraBlocked(p: Vec3): boolean {
-  for (const solid of arena.solids) {
-    if (
-      p.x > solid.min.x - CAMERA_CLEARANCE &&
-      p.x < solid.max.x + CAMERA_CLEARANCE &&
-      p.y > solid.min.y - CAMERA_CLEARANCE &&
-      p.y < solid.max.y + CAMERA_CLEARANCE &&
-      p.z > solid.min.z - CAMERA_CLEARANCE &&
-      p.z < solid.max.z + CAMERA_CLEARANCE
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Walk the boom from the body out to the wanted spot and stop before the first
- * wall or crate. Without this, dying next to cover puts the burial camera
- * inside geometry and the screen fills with one flat unlit surface.
- */
-function clearBoom(focus: Vec3, wanted: Vec3): { pos: Vec3; reach: number } {
-  let reach = 0.18;
-  for (let i = 1; i <= 20; i++) {
-    const t = i / 20;
-    const p: Vec3 = {
-      x: focus.x + (wanted.x - focus.x) * t,
-      y: focus.y + (wanted.y - focus.y) * t,
-      z: focus.z + (wanted.z - focus.z) * t,
-    };
-    if (cameraBlocked(p)) break;
-    reach = t;
-  }
-  return {
-    pos: {
-      x: focus.x + (wanted.x - focus.x) * reach,
-      y: focus.y + (wanted.y - focus.y) * reach,
-      z: focus.z + (wanted.z - focus.z) * reach,
-    },
-    reach,
-  };
-}
-
-/**
- * Third-person shot around a point that can never end up inside geometry. When
- * the low boom is squeezed it tries a shorter, higher one and keeps whichever
- * stays furthest from the body, so a death in a corner still reads as a body.
- */
-function orbitCamera(focus: Vec3, angle: number, radius: number, lift: number): void {
-  const spot = (r: number, h: number): Vec3 => ({
-    x: focus.x + Math.sin(angle) * r,
-    y: focus.y + h,
-    z: focus.z + Math.cos(angle) * r,
-  });
-
-  // Candidates are compared by how far the lens actually ends up from the body,
-  // not by how much of its boom survived: a fully clear steep shot beats a low
-  // one squeezed to arm's length against a wall.
-  const boom = (r: number, h: number) => {
-    const cleared = clearBoom(focus, spot(r, h));
-    return { ...cleared, dist: cleared.reach * Math.hypot(r, h) };
-  };
-
-  // Keep the low three-quarter shot whenever it fits; only climb when a wall
-  // or crate actually squeezes it, so the common death still reads as a body
-  // on the floor rather than a map view.
-  let best = boom(radius, lift);
-  if (best.reach < 0.9) {
-    for (const [r, h] of [
-      [radius * 0.55, lift + 1.2],
-      [0.3, 3.3],
-    ] as const) {
-      const alt = boom(r, h);
-      if (alt.dist > best.dist) best = alt;
-    }
-  }
-
-  view.camera.position.set(best.pos.x, best.pos.y, best.pos.z);
-  view.camera.lookAt(focus.x, focus.y, focus.z);
-}
-
-/** Distance from a body to the closest other player, for framing decisions. */
-function nearest(body: PlayerState, states: PlayerState[]): number {
-  let nearest = Infinity;
-  for (const p of states) {
-    if (p.id === body.id) continue;
-    nearest = Math.min(nearest, Math.hypot(p.pos.x - body.pos.x, p.pos.z - body.pos.z));
-  }
-  return nearest;
-}
-
-/**
- * Death cam. It holds on the body for the whole burial beat - that is the shot
- * the grave animation plays in - and only then does the frame hand over to a
- * teammate. With nobody left it keeps the grave in frame until the reset.
- */
-function burialCamera(body: PlayerState, states: PlayerState[], nowMs: number): void {
-  const t = nowMs / 1000;
-  // The corpse topples forward from its feet, so frame the middle of the body
-  // rather than the spot it died standing on; otherwise the shot looks past it.
-  const forward = forwardFromYawPitch(body.yaw, 0);
-  const focus: Vec3 = {
-    x: body.pos.x + forward.x * 0.85,
-    y: body.pos.y + 0.35,
-    z: body.pos.z + forward.z * 0.85,
-  };
-
-  // The killer usually ends up standing over the body, which can fill any
-  // eye-level shot. Try sides around the corpse and take the one where nobody
-  // sits between the lens and the body, since a body in front of the killer is
-  // the shot we want (and the reverse is a close-up of a stranger's knees).
-  const base = body.yaw + 0.4 + Math.sin(t * 0.3) * 0.1;
-  const radius = nearest(body, states) < 2.5 ? 1.6 : 2.5;
-  let angle = base;
-  let bestScore = -Infinity;
-  for (let i = 0; i < 10; i++) {
-    const probe = base + (i / 10) * Math.PI * 2;
-    const cx = focus.x + Math.sin(probe) * radius;
-    const cz = focus.z + Math.cos(probe) * radius;
-    const vx = cx - focus.x;
-    const vz = cz - focus.z;
-    let score = 0;
-    for (const p of states) {
-      if (p.id === body.id) continue;
-      const tSeg = ((p.pos.x - focus.x) * vx + (p.pos.z - focus.z) * vz) / (vx * vx + vz * vz);
-      if (tSeg <= 0.05) continue; // behind the body, part of the shot
-      const hold = clamp(tSeg, 0, 1);
-      const dx = p.pos.x - (focus.x + vx * hold);
-      const dz = p.pos.z - (focus.z + vz * hold);
-      score += Math.min(Math.hypot(dx, dz), 2.5);
-    }
-    const cleared = clearBoom(focus, { x: cx, y: focus.y + 1.55, z: cz });
-    if (cleared.reach < 0.85) score -= 5;
-    if (score > bestScore) {
-      bestScore = score;
-      angle = probe;
-    }
-  }
-
-  if (radius < 2) orbitCamera(focus, angle, radius, 2.9);
-  else orbitCamera(focus, angle, radius, 1.55);
-  const own = characterViews.get(body.id);
-  if (own) own.root.visible = true;
-}
-
-/**
- * Spectator camera: third person over the teammate's shoulder, so you see what
- * they are aiming at instead of a close-up of their back.
- */
-function spectateCamera(target: PlayerState): void {
-  const forward = forwardFromYawPitch(target.yaw, 0);
-  let focus: Vec3 = {
-    x: target.pos.x + forward.x,
-    y: target.pos.y + 1.25,
-    z: target.pos.z + forward.z,
-  };
-  if (cameraBlocked(focus)) {
-    focus = { x: target.pos.x, y: target.pos.y + 1.2, z: target.pos.z };
-  }
-  const angle = target.yaw + 0.3 + Math.sin(performance.now() / 1600) * 0.08;
-  orbitCamera(focus, angle, 3.6, 1.5);
+function applyShot(shot: CameraShot): void {
+  view.camera.position.set(shot.pos.x, shot.pos.y, shot.pos.z);
+  view.camera.lookAt(shot.look.x, shot.look.y, shot.look.z);
 }
 
 function seedAim(): void {
@@ -408,6 +253,8 @@ function activate(next: Transport): void {
   fov = BASE_FOV;
   bodyCamId = null;
   bodyCamUntil = 0;
+  burial = null;
+  spectateId = null;
   document.body.classList.remove('dead-cam');
 }
 
@@ -801,9 +648,11 @@ function handleEvents(events: SimEvent[]): void {
       hud.banner(title, `${event.roundWins[0]} — ${event.roundWins[1]}`, 2600);
     } else if (event.type === 'roundStart') {
       // The reset is authoritative: drop any hold so the next death starts its
-      // own burial timer instead of inheriting the last round's.
+      // own burial timer and shot instead of inheriting the last round's.
       bodyCamId = null;
       bodyCamUntil = 0;
+      burial = null;
+      spectateId = null;
       hud.banner(`ROUND ${event.round}`, '', 1500);
     }
   }
@@ -839,22 +688,36 @@ function frame(nowMs: number): void {
     if (local.alive) {
       bodyCamId = null;
       bodyCamUntil = 0;
+      burial = null;
+      spectateId = null;
       placeCamera(local);
     } else {
       if (bodyCamId !== local.id) {
         bodyCamId = local.id;
         bodyCamUntil = nowMs + BURIAL_HOLD_MS;
+        // Latch the shot the moment the death starts: the side and framing must
+        // not move while the burial beat plays, even if the killer circles the
+        // body. Re-aiming every frame is what made the shot snap.
+        burial = burialShot(arena, local, states);
       }
       const mate = states.find((p) => p.alive && p.team === local.team && p.id !== local.id);
       if (nowMs < bodyCamUntil || !mate) {
-        burialCamera(local, states, nowMs);
+        if (burial) applyShot(burial);
+        const own = characterViews.get(local.id);
+        if (own) own.root.visible = true;
         status =
           nowMs < bodyCamUntil
             ? `BURIED · ${Math.max(1, Math.ceil((bodyCamUntil - nowMs) / 1000))}`
             : 'ELIMINATED';
         cinematic = true;
       } else {
-        spectateCamera(mate);
+        // The side is latched per teammate too, so the orbit does not flip as
+        // they turn; the boom still re-clears as they move.
+        if (spectateId !== mate.id) {
+          spectateId = mate.id;
+          spectateYaw = spectateAngle(mate);
+        }
+        applyShot(spectateShot(arena, mate, spectateYaw));
         status = `SPECTATING · ${mate.name}`;
         cinematic = true;
       }

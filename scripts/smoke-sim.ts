@@ -2,10 +2,11 @@ import { createSandboxArena } from '../src/shared/arena';
 import type { BotDifficulty } from '../src/shared/bots';
 import { aimAnglesAt, cameraPose, pointInAabb, traceShot } from '../src/shared/combat';
 import { Match } from '../src/shared/match';
+import { burialShot, spectateShot } from '../src/shared/camera';
 import { INTERMISSION_SECONDS, ROUNDS_TO_WIN } from '../src/shared/protocol';
 import { MOVE, stepMovement } from '../src/shared/movement';
 import type { Arena } from '../src/shared/arena';
-import type { InputFrame, PlayerState, Vec3 } from '../src/shared/types';
+import type { Aabb, InputFrame, PlayerState, Vec3 } from '../src/shared/types';
 
 /**
  * Headless checks against the authoritative simulation (no browser):
@@ -661,6 +662,103 @@ function input(partial: Partial<InputFrame>): InputFrame {
     'every difficulty still fights',
     easyPost.hits >= 3,
     `easy landed ${easyPost.hits.toFixed(1)} hits in 20 s`,
+  );
+}
+
+// --- Scenario H: the death and spectate cameras stay out of the geometry ---
+{
+  const arena = createSandboxArena();
+  const match = new Match(arena, 71);
+  const body = match.addPlayer({ id: 'body', name: 'BODY', team: 0 });
+  const other = match.addPlayer({ id: 'other', name: 'OTHER', team: 1 });
+
+  // Independent of the camera code's own predicate: distance to a box is 0 when
+  // the point is inside it, so this is a plain "never in a solid" measure.
+  const boxDistance = (p: Vec3, solid: Aabb): number => {
+    const dx = Math.max(solid.min.x - p.x, 0, p.x - solid.max.x);
+    const dy = Math.max(solid.min.y - p.y, 0, p.y - solid.max.y);
+    const dz = Math.max(solid.min.z - p.z, 0, p.z - solid.max.z);
+    return Math.hypot(dx, dy, dz);
+  };
+  const solidDistance = (p: Vec3): number =>
+    Math.min(...arena.solids.map((solid) => boxDistance(p, solid)));
+  const inside = (p: Vec3): boolean =>
+    arena.solids.some(
+      (s) =>
+        p.x > s.min.x &&
+        p.x < s.max.x &&
+        p.y > s.min.y &&
+        p.y < s.max.y &&
+        p.z > s.min.z &&
+        p.z < s.max.z,
+    );
+  // Only sample where a player could actually stand: not inside a crate, and
+  // not with its capsule buried in one.
+  const legal = (x: number, y: number, z: number): boolean =>
+    !inside({ x, y, z }) &&
+    !inside({ x, y: y + 1, z }) &&
+    arena.solids.every((s) => boxDistance({ x, y: y + 0.9, z }, s) > 0.34);
+
+  const spots: Array<{ x: number; y: number; z: number; yaw: number }> = [];
+  for (let x = -21; x <= 21; x += 3) {
+    for (let z = -21; z <= 21; z += 3) {
+      if (!legal(x, 0, z)) continue;
+      for (const yaw of [0, 1.57, 3.14, 4.71]) spots.push({ x, y: 0, z, yaw });
+    }
+  }
+  // The cases that broke the first camera: hard against each wall and corner,
+  // plus the dais and the outpost, where the floor is already raised.
+  for (const [x, y, z] of [
+    [22.6, 0, 0],
+    [-22.6, 0, 0],
+    [0, 0, 22.6],
+    [0, 0, -22.6],
+    [22.6, 0, 22.6],
+    [-22.6, 0, -22.6],
+    [22.6, 0, -22.6],
+    [-22.6, 0, 22.6],
+    [0, 1.2, 0],
+    [-15.5, 2.4, -13.5],
+  ] as const) {
+    if (!legal(x, y, z)) continue;
+    for (const yaw of [0, 1.57, 3.14, 4.71]) spots.push({ x, y, z, yaw });
+  }
+
+  let placements = 0;
+  let worst = Infinity;
+  let worstWhere = '';
+  const record = (shot: { pos: Vec3 }, where: string): void => {
+    placements++;
+    const d = solidDistance(shot.pos);
+    if (d < worst) {
+      worst = d;
+      worstWhere = where;
+    }
+  };
+
+  for (const spot of spots) {
+    body.pos = { x: spot.x, y: spot.y, z: spot.z };
+    body.yaw = spot.yaw;
+    body.alive = false;
+
+    // Nobody nearby, then a killer standing over the body: the two extremes of
+    // the side pick and the steep fallback.
+    other.pos = { x: spot.x + 30, y: 0, z: spot.z + 30 };
+    record(burialShot(arena, body, [body, other]), `burial ${spot.x},${spot.y},${spot.z}`);
+    other.pos = { x: spot.x + 0.7, y: spot.y, z: spot.z + 0.5 };
+    record(burialShot(arena, body, [body, other]), `burial over ${spot.x},${spot.y},${spot.z}`);
+
+    body.alive = true;
+    for (let a = 0; a < Math.PI * 2; a += 0.6) {
+      record(spectateShot(arena, body, a), `spectate ${spot.x},${spot.y},${spot.z} @${a.toFixed(1)}`);
+    }
+  }
+
+  check(
+    'death and spectate cameras stay out of solids',
+    worst >= 0.1 && placements > 500,
+    `${placements} camera placements, closest ${worst.toFixed(2)} m from any solid` +
+      (worst < 0.1 ? ` (${worstWhere})` : ''),
   );
 }
 

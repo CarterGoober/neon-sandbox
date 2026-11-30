@@ -1,0 +1,227 @@
+import type { Arena } from './arena';
+import type { PlayerState, Vec3 } from './types';
+import { forwardFromYawPitch } from './math';
+
+/**
+ * Camera placement for the moments when the player is not driving: the burial
+ * hold after death and the third-person view of a teammate.
+ *
+ * Shared with the headless checks so "the camera is never inside a wall" is a
+ * tested invariant rather than something the browser has to notice visually.
+ */
+
+/** Air kept between the lens and any solid, in metres. */
+export const CAMERA_CLEARANCE = 0.3;
+/**
+ * A boom squeezed closer than this crops the body at the frame edge, so the
+ * placement climbs to a wider shot instead of accepting it.
+ */
+const MIN_STANDOFF = 2.2;
+/** How far along the fallen body the burial shot looks, measured from the feet. */
+const BODY_CENTRE = 0.85;
+
+export interface CameraShot {
+  pos: Vec3;
+  look: Vec3;
+}
+
+/** True when a point is inside a solid grown by `clearance`. */
+export function cameraBlocked(arena: Arena, p: Vec3, clearance = CAMERA_CLEARANCE): boolean {
+  for (const solid of arena.solids) {
+    if (
+      p.x > solid.min.x - clearance &&
+      p.x < solid.max.x + clearance &&
+      p.y > solid.min.y - clearance &&
+      p.y < solid.max.y + clearance &&
+      p.z > solid.min.z - clearance &&
+      p.z < solid.max.z + clearance
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Walk the boom from the focus point out to the wanted spot and stop before the
+ * first solid. Without this the death camera ends up inside a wall whenever
+ * somebody dies near cover, and the screen fills with one flat unlit surface.
+ */
+export function clearBoom(
+  arena: Arena,
+  focus: Vec3,
+  wanted: Vec3,
+  clearance = CAMERA_CLEARANCE,
+): { pos: Vec3; reach: number } {
+  let reach = 0;
+  for (let i = 1; i <= 20; i++) {
+    const t = i / 20;
+    const p: Vec3 = {
+      x: focus.x + (wanted.x - focus.x) * t,
+      y: focus.y + (wanted.y - focus.y) * t,
+      z: focus.z + (wanted.z - focus.z) * t,
+    };
+    if (cameraBlocked(arena, p, clearance)) break;
+    reach = t;
+  }
+  return {
+    pos: {
+      x: focus.x + (wanted.x - focus.x) * reach,
+      y: focus.y + (wanted.y - focus.y) * reach,
+      z: focus.z + (wanted.z - focus.z) * reach,
+    },
+    reach,
+  };
+}
+
+/** Horizontal distance to the closest other player, for framing decisions. */
+function nearestPlayer(body: PlayerState, players: PlayerState[]): number {
+  let nearest = Infinity;
+  for (const p of players) {
+    if (p.id === body.id) continue;
+    nearest = Math.min(nearest, Math.hypot(p.pos.x - body.pos.x, p.pos.z - body.pos.z));
+  }
+  return nearest;
+}
+
+/**
+ * Orbit a point from a chosen side, keeping the lens out of geometry. If the
+ * low boom is squeezed it tries a shorter, higher one and keeps whichever ends
+ * up furthest from the body.
+ */
+function orbit(
+  arena: Arena,
+  focus: Vec3,
+  angle: number,
+  radius: number,
+  lift: number,
+  clearance: number,
+): CameraShot {
+  const spot = (r: number, h: number): Vec3 => ({
+    x: focus.x + Math.sin(angle) * r,
+    y: focus.y + h,
+    z: focus.z + Math.cos(angle) * r,
+  });
+  const boom = (r: number, h: number) => {
+    const cleared = clearBoom(arena, focus, spot(r, h), clearance);
+    return { ...cleared, dist: cleared.reach * Math.hypot(r, h) };
+  };
+
+  // Keep the low shot whenever it fits; only climb when a wall or crate
+  // actually squeezes it, so a normal death still reads as a body on the floor.
+  let best = boom(radius, lift);
+  if (best.reach < 0.9 || best.dist < MIN_STANDOFF) {
+    for (const [r, h] of [
+      [radius * 0.55, lift + 1.2],
+      [0.3, 3.3],
+    ] as const) {
+      const alt = boom(r, h);
+      if (alt.dist > best.dist) best = alt;
+    }
+  }
+  return { pos: best.pos, look: focus };
+}
+
+/**
+ * The side to film a body from. Ten candidates around the corpse are scored by
+ * how far the nearest other player is from the lens-to-body line, because the
+ * killer is usually standing over the body and must not fill the shot. Sides
+ * the wall would refuse are penalised, so the pick is one the boom can use.
+ */
+function burialAngle(
+  arena: Arena,
+  body: PlayerState,
+  players: PlayerState[],
+  focus: Vec3,
+  radius: number,
+  clearance: number,
+): number {
+  const base = body.yaw + 0.4;
+  let angle = base;
+  let best = -Infinity;
+  for (let i = 0; i < 10; i++) {
+    const probe = base + (i / 10) * Math.PI * 2;
+    const cx = focus.x + Math.sin(probe) * radius;
+    const cz = focus.z + Math.cos(probe) * radius;
+    const vx = cx - focus.x;
+    const vz = cz - focus.z;
+    let score = 0;
+    for (const p of players) {
+      if (p.id === body.id) continue;
+      const along = ((p.pos.x - focus.x) * vx + (p.pos.z - focus.z) * vz) / (vx * vx + vz * vz);
+      if (along <= 0.05) continue; // behind the body: part of the shot, not an occluder
+      const hold = Math.min(1, Math.max(0, along));
+      const dx = p.pos.x - (focus.x + vx * hold);
+      const dz = p.pos.z - (focus.z + vz * hold);
+      score += Math.min(Math.hypot(dx, dz), 2.5);
+    }
+    const cleared = clearBoom(arena, focus, { x: cx, y: focus.y + 1.55, z: cz }, clearance);
+    if (cleared.reach < 0.85) score -= 5;
+    if (score > best) {
+      best = score;
+      angle = probe;
+    }
+  }
+  return angle;
+}
+
+/**
+ * One fixed shot of a fallen body. Callers compute this once when the death
+ * starts and hold it: the side and framing must not move while the burial beat
+ * plays, even if the killer circles the body.
+ *
+ * The corpse topples forward from its feet, so the look point is the middle of
+ * the body rather than the spot it died standing on.
+ */
+export function burialShot(
+  arena: Arena,
+  body: PlayerState,
+  players: PlayerState[],
+  clearance = CAMERA_CLEARANCE,
+): CameraShot {
+  const forward = forwardFromYawPitch(body.yaw, 0);
+  let focus: Vec3 = {
+    x: body.pos.x + forward.x * BODY_CENTRE,
+    y: body.pos.y + 0.35,
+    z: body.pos.z + forward.z * BODY_CENTRE,
+  };
+  // Dying against a wall can push the look point into it; fall back to the feet
+  // so the shot is aimed at a point in free space.
+  if (cameraBlocked(arena, focus, clearance)) {
+    focus = { x: body.pos.x, y: body.pos.y + 0.55, z: body.pos.z };
+  }
+
+  // Someone standing over the body blocks any eye-level shot, so climb.
+  const over = nearestPlayer(body, players) < 2.5;
+  const radius = over ? 1.6 : 2.5;
+  const lift = over ? 2.9 : 1.55;
+  const angle = burialAngle(arena, body, players, focus, radius, clearance);
+  return orbit(arena, focus, angle, radius, lift, clearance);
+}
+
+/**
+ * Third person over the teammate's shoulder, looking where they are aiming.
+ * The caller latches the angle per teammate so the side does not flip while
+ * they move; the boom still re-clears every frame as they do.
+ */
+export function spectateAngle(target: PlayerState): number {
+  return target.yaw + 0.3;
+}
+
+export function spectateShot(
+  arena: Arena,
+  target: PlayerState,
+  angle: number,
+  clearance = CAMERA_CLEARANCE,
+): CameraShot {
+  const forward = forwardFromYawPitch(target.yaw, 0);
+  let focus: Vec3 = {
+    x: target.pos.x + forward.x,
+    y: target.pos.y + 1.25,
+    z: target.pos.z + forward.z,
+  };
+  if (cameraBlocked(arena, focus, clearance)) {
+    focus = { x: target.pos.x, y: target.pos.y + 1.2, z: target.pos.z };
+  }
+  return orbit(arena, focus, angle, 3.6, 1.5, clearance);
+}
