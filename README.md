@@ -27,7 +27,7 @@ npm run dev        # client + Vite dev server on http://localhost:3000
 ```
 
 `npm ci` installs the locked dependency versions; plain `npm install` also works.
-Node 18 or newer.
+Node 22 or newer.
 
 Open two browser tabs, enter a callsign and press **QUICK MATCH** in both. The
 server pairs them into a duel, assigns red and cyan, and runs the only simulation;
@@ -221,14 +221,14 @@ SIGKILL the server at the end of the grace period instead of letting it close
 its clients. Fly sends `SIGINT` by default and the server handles both.
 
 ```dockerfile
-FROM node:20-slim AS build
+FROM node:22-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM node:20-slim
+FROM node:22-slim
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
@@ -282,7 +282,7 @@ Render runs Node natively, so there is no Dockerfile to write:
 1. **New → Web Service**, pick this repository.
 2. Runtime **Node**; Build Command `npm ci && npm run build`; Start Command
    `npm run server`.
-3. Health Check Path `/health`; set `TRUST_PROXY=1` and `NODE_VERSION=20`.
+3. Health Check Path `/health`; set `TRUST_PROXY=1` and `NODE_VERSION=22`.
 
 The free instance has 512 MB and **spins down after 15 minutes without traffic**,
 WebSocket traffic included, then takes about a minute to wake. That is fine for a
