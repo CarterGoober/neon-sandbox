@@ -507,6 +507,52 @@ function input(partial: Partial<InputFrame>): InputFrame {
     botKills >= 2 && redMoved > 2 && cyanMoved > 2,
     `${botKills} kills in 40s, ${duel.score[0]}-${duel.score[1]} (moved ${redMoved.toFixed(1)} / ${cyanMoved.toFixed(1)} m)`,
   );
+
+  // Jumping has to be something you can actually watch it do, not a code path
+  // that never fires in a real fight.
+  const jumpMatch = new Match(flat, 71);
+  const jumper = jumpMatch.addPlayer({ id: 'jumper', name: 'JUMPER', team: 1, isBot: true });
+  const shooter = jumpMatch.addPlayer({ id: 'shooter', name: 'SHOOTER', team: 0 });
+  jumper.pos = { x: 0, y: 0, z: 0 };
+  jumper.vel = { x: 0, y: 0, z: 0 };
+  shooter.pos = { x: 0, y: 0, z: 6 };
+  shooter.vel = { x: 0, y: 0, z: 0 };
+  jumpMatch.drainEvents();
+  let jumps = 0;
+  for (let i = 0; i < 30 * 4; i++) {
+    const aim = aimAnglesAt(shooter, { x: jumper.pos.x, y: jumper.pos.y + 1.05, z: jumper.pos.z }, flat);
+    jumpMatch.setInput('shooter', input({ yaw: aim.yaw, pitch: aim.pitch, fire: true }));
+    jumpMatch.tick(DT);
+    jumper.health = 5000;
+    for (const event of jumpMatch.drainEvents()) {
+      if (event.type === 'jump' && event.playerId === 'jumper') jumps++;
+    }
+  }
+  check('bot jumps to break the aim line', jumps >= 1, `${jumps} jumps under fire in 4s`);
+
+  // And a weapon swap has to last long enough to be a decision, not a flicker.
+  const swapMatch = new Match(flat, 83);
+  const picker = swapMatch.addPlayer({ id: 'picker', name: 'PICKER', team: 1, isBot: true });
+  const swapperTarget = swapMatch.addPlayer({ id: 'post', name: 'POST', team: 0 });
+  picker.pos = { x: 0, y: 0, z: 0 };
+  picker.vel = { x: 0, y: 0, z: 0 };
+  swapperTarget.pos = { x: 0, y: 0, z: 6 };
+  swapperTarget.vel = { x: 0, y: 0, z: 0 };
+  swapMatch.drainEvents();
+  const shotgunSlot = picker.loadout.indexOf('shotgun');
+  let shotgunTicks = 0;
+  for (let i = 0; i < 30 * 2; i++) {
+    swapMatch.setInput('post', input({ yaw: 0 }));
+    swapMatch.tick(DT);
+    swapperTarget.health = 5000;
+    if (picker.activeSlot === shotgunSlot) shotgunTicks++;
+    swapMatch.drainEvents();
+  }
+  check(
+    'bot switches to its close-range weapon and keeps it out',
+    shotgunSlot >= 0 && shotgunTicks >= 10,
+    `${shotgunTicks} of 60 ticks holding the shotgun at 6 m`,
+  );
 }
 
 let failed = 0;

@@ -165,9 +165,15 @@ only with a clear `traceShot` line of sight, leads a target that is moving, scal
 its aim error with distance and with the target's speed, sticks to one target
 instead of flicking between two, patrols map points when it knows nothing, and
 probes for walls before it walks. Each bot rolls its own reaction time, turn rate
-and burst pattern, chooses a weapon by range (blade inside 2.8 m, shotgun inside
-6.5 m), reloads an empty magazine, heals when hurt and out of the fight, and
-slides to close a long gap.
+and burst pattern, reloads an empty magazine, heals when hurt and out of the
+fight, and slides to close a long gap.
+
+It moves and swaps weapons the way the situation asks: it jumps to break the aim
+line when it is taking fire, hops up ledges too tall to walk up but low enough to
+clear, draws the blade under 3.4 m, and brings the shotgun out inside 6.5 m and
+keeps it out to 8 m instead of flicking back to the rifle for a tick. Measured
+over two minutes of bot-versus-bot: 42-63 jumps and 24-31 weapon switches per bot,
+with the rifle out 70-82 % of the time and the shotgun most of the rest.
 
 Head-to-head against the previous brain, five 120 s matches in the real arena,
 both players driven by the respective brain:
@@ -229,7 +235,7 @@ slide cooldown blocks immediate re-slide: yes
 slide from a standstill is refused: yes
 ```
 
-`npm run smoke` — 25/25 checks pass, including the cover, movement and bot regressions:
+`npm run smoke` — 27/27 checks pass, including the cover, movement and bot regressions:
 
 ```
 PASS  fire rate limited to weapon rpm           10 shots in the first 1.0s (rifle 640 rpm)
@@ -257,7 +263,10 @@ PASS  bot slides to close a long gap            1 slides while chasing from 27 m
 PASS  bot patches up when hurt and out of the fight 1 heals at 40 HP
 PASS  bot never fires through cover, and does fire when clear
                                                 0 shots at a walled target, 4 once it was visible
-PASS  two bots duel to a score                  3 kills in 40s, 1-2 (moved 40.5 / 34.0 m)
+PASS  two bots duel to a score                  6 kills in 40s, 5-1 (moved 24.9 / 24.0 m)
+PASS  bot jumps to break the aim line           1 jumps under fire in 4s
+PASS  bot switches to its close-range weapon and keeps it out
+                                                60 of 60 ticks holding the shotgun at 6 m
 ```
 
 `npm run net-smoke` — 33/33 checks pass against the real server. Seventeen cover

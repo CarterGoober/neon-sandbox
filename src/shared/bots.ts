@@ -303,10 +303,19 @@ export class BotBrain {
     }
 
     // --- edges: jump, slide, reload ---------------------------------------
+    // Jumping is not decoration: it breaks the aim line after taking fire, and
+    // it carries the bot over a ledge too tall to walk up. Without both, a bot
+    // looks like it is glued to the floor.
     let jump = false;
-    if (visible && dist < 8 && now - self.lastDamageAt < 0.5 && now >= this.nextJumpAt) {
-      jump = true;
-      this.nextJumpAt = now + 2.6;
+    if (self.onGround && now >= this.nextJumpAt) {
+      const underFire = now - self.lastDamageAt < 0.6;
+      if (visible && underFire && dist < 16 && this.rng() < 0.4) {
+        jump = true;
+        this.nextJumpAt = now + 2.2;
+      } else if (wantsMove && this.ledgeAhead(self, arena, moveX, moveZ)) {
+        jump = true;
+        this.nextJumpAt = now + 1.6;
+      }
     }
 
     const speed = Math.hypot(self.vel.x, self.vel.z);
@@ -386,11 +395,16 @@ export class BotBrain {
     }
 
     const blade = self.loadout.indexOf('blade');
-    if (blade >= 0 && visible && dist < 2.8) return { slot: blade, kind: 'melee', heal: false };
+    // Drawn slightly outside swing range so the swap is committed to rather than
+    // flickering on and off for one tick.
+    if (blade >= 0 && visible && dist < 3.4) return { slot: blade, kind: 'melee', heal: false };
 
     const shotgun = self.loadout.indexOf('shotgun');
     const shotgunReady = shotgun >= 0 && (self.ammo[shotgun] ?? 0) > 0;
-    if (shotgunReady && visible && dist < 6.5) return { slot: shotgun, kind: 'gun', heal: false };
+    const holdShotgun = self.activeSlot === shotgun && dist < 8;
+    if (shotgunReady && visible && (dist < 6.5 || holdShotgun)) {
+      return { slot: shotgun, kind: 'gun', heal: false };
+    }
 
     const rifle = self.loadout.indexOf('rifle');
     if (rifle < 0) return { slot: 0, kind: 'gun', heal: false };
@@ -433,6 +447,26 @@ export class BotBrain {
       if (this.clearAhead(self, arena, dx, dz, 2.4)) return { x: dx, z: dz };
     }
     return { x: nx, z: nz };
+  }
+
+  /**
+   * A solid in the way whose top is above the step-up height but low enough to
+   * jump onto: crates, ledges, the low ring walls. Walking into those forever
+   * is what makes a bot look stupid next to a player.
+   */
+  private ledgeAhead(self: PlayerState, arena: Arena, dx: number, dz: number): boolean {
+    const reach = 1.1;
+    const x = self.pos.x + dx * reach;
+    const z = self.pos.z + dz * reach;
+    for (const solid of arena.solids) {
+      if (x + MOVE.radius < solid.min.x || x - MOVE.radius > solid.max.x) continue;
+      if (z + MOVE.radius < solid.min.z || z - MOVE.radius > solid.max.z) continue;
+      const rise = solid.max.y - self.pos.y;
+      // Only ledges a jump actually clears (peak is 1.31 m); trying taller ones
+      // turns into a bot bouncing off a wall.
+      if (rise > MOVE.stepHeight + 0.05 && rise <= 1.15) return true;
+    }
+    return false;
   }
 
   private clearAhead(self: PlayerState, arena: Arena, dx: number, dz: number, reach: number): boolean {
