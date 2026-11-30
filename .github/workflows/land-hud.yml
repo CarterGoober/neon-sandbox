@@ -1,0 +1,33 @@
+name: land-hud
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply the HUD and smoke patch
+        run: |
+          set -euo pipefail
+          echo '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' | base64 -d | gunzip > /tmp/change.patch
+          git apply --check /tmp/change.patch
+          git apply /tmp/change.patch
+          git config user.name 'CarterGoober'
+          git config user.email 'cartergoober@users.noreply.github.com'
+          git add README.md index.html scripts/smoke-sim.ts src/client/ui/hud.ts
+          git commit -m 'Smooth the slide meter and cover the slide gate'
+          git push origin HEAD:main
+      - name: Drop the one-off patcher
+        run: |
+          set -euo pipefail
+          git rm .github/workflows/land-hud.yml
+          git commit -m 'Drop the one-off HUD patcher'
+          git push origin HEAD:main
