@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Rewrite the Node 20 pins and assert the tested blobs
+      - name: Rewrite the Dockerfile and README pins, asserting the tested blobs
         run: |
           set -euo pipefail
           cat > /tmp/patch.cjs <<'EOF'
@@ -33,12 +33,10 @@ jobs:
           patch("README.md", "node:20-slim", "node:22-slim", 2);
           patch("README.md", "NODE_VERSION=20", "NODE_VERSION=22", 1);
           patch("README.md", "Node 18 or newer.", "Node 22 or newer.", 1);
-          patch(".github/workflows/ci.yml", "node-version: 20", "node-version: 22", 1);
 
           const expected = {
             Dockerfile: "634642a1ed064408a91d79f9974c46ae1c0fb261",
             "README.md": "c137581b06539a32df86c915a03ff8a3b5890849",
-            ".github/workflows/ci.yml": "4d9e4145756d4986bc592c9b5defc91b58b3be9c",
           };
           for (const [file, want] of Object.entries(expected)) {
             const got = execFileSync("git", ["hash-object", file]).toString().trim();
@@ -54,12 +52,12 @@ jobs:
           set -euo pipefail
           git config user.name "neon-sandbox bot"
           git config user.email "bot@users.noreply.github.com"
-          git add Dockerfile README.md .github/workflows/ci.yml
+          git add Dockerfile README.md
           git commit -m "$(cat <<'MSG'
-          Run the container and CI on Node 22
+          Run the container on Node 22
 
-          Node 20 is end-of-life, so the build and runtime images and the CI runner
-          move to 22; the README's Dockerfile block and its Render pin follow.
+          Node 20 is end-of-life, so the build and runtime images move to 22; the
+          README's Dockerfile block and its Render pin follow.
 
           🤖 Generated with Codebuff
           Co-Authored-By: Codebuff <noreply@codebuff.com>
