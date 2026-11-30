@@ -9,9 +9,9 @@ in this repository. Nothing is derived from another game's assets.
 WebSockets, plus the milestone-1 bot practice.** Accounts, unlocks and persistence
 are still ahead; see the roadmap at the end.
 
-![A red fighter sliding across the white sandbox arena while an opponent trades shots from cover](artifacts/arena.png)
+![A red fighter sliding across the white sandbox arena while an opponent trades shots from cover](artifacts/arena.webp)
 
-![The NEON SANDBOX title card with the control list over a blurred arena](artifacts/start.png)
+![The NEON SANDBOX title card with the control list over a blurred arena](artifacts/start.webp)
 
 *Screenshots of the running game: a practice skirmish in the arena, and the title
 card.*
