@@ -3,13 +3,27 @@ import { clamp } from '../shared/math';
 
 const SENSITIVITY = 0.0022;
 
+const SLIDE_CODES = new Set(['KeyC', 'ControlLeft', 'ControlRight']);
+const SPRINT_CODES = new Set(['ShiftLeft', 'ShiftRight']);
+
+/**
+ * A slide press stays live this long, so a press that lands a tick before the
+ * player reaches sprint speed (or a tick before touching down) still slides
+ * instead of being silently dropped.
+ */
+const SLIDE_BUFFER_MS = 130;
+
+/** Releasing sprint and pressing it again inside this window asks for a slide. */
+const DOUBLE_TAP_MS = 280;
+
 export class InputController {
   yaw = 0;
   pitch = 0;
 
   private keys = new Set<string>();
   private jumpQueued = false;
-  private slideQueued = false;
+  private slideRequestedAt = -Infinity;
+  private sprintReleasedAt = -Infinity;
   private reloadQueued = false;
   private slotQueued: number | null = null;
   private fireHeld = false;
@@ -52,13 +66,12 @@ export class InputController {
       pitch: this.pitch,
       sprint: this.key('ShiftLeft') || this.key('ShiftRight'),
       jump: this.jumpQueued,
-      slide: this.slideQueued,
+      slide: performance.now() - this.slideRequestedAt <= SLIDE_BUFFER_MS,
       fire: this.fireHeld,
       reload: this.reloadQueued,
       slot: this.slotQueued,
     };
     this.jumpQueued = false;
-    this.slideQueued = false;
     this.reloadQueued = false;
     this.slotQueued = null;
     return frame;
@@ -68,10 +81,25 @@ export class InputController {
     return this.keys.has(code);
   }
 
+  /**
+   * Slide is matched on the character as well as the physical key, because a
+   * remapped or non-QWERTY keyboard (ChromeOS lets you remap Ctrl, Search and
+   * Alt, and offers Dvorak/Colemak layouts) can deliver the key you pressed as
+   * a different `code` than the one printed on it.
+   */
+  private slideKey(event: KeyboardEvent): boolean {
+    const key = event.key.toLowerCase();
+    return SLIDE_CODES.has(event.code) || key === 'c' || event.key === 'Control';
+  }
+
+  private requestSlide(): void {
+    this.slideRequestedAt = performance.now();
+  }
+
   private handleKeyDown = (event: KeyboardEvent): void => {
     if (!this.locked) return;
     if (event.repeat) {
-      if (event.code === 'Space') event.preventDefault();
+      if (event.code === 'Space' || this.slideKey(event)) event.preventDefault();
       return;
     }
     this.keys.add(event.code);
@@ -79,7 +107,17 @@ export class InputController {
       event.preventDefault();
       this.jumpQueued = true;
     }
-    if (event.code === 'ControlLeft' || event.code === 'KeyC') this.slideQueued = true;
+    if (this.slideKey(event)) {
+      // Ctrl+C would otherwise be taken by the browser as copy.
+      event.preventDefault();
+      this.requestSlide();
+    }
+    // Double-tapping sprint slides without needing a third key held down, which
+    // is what laptop keyboards (Chromebooks included) fail to report: two-key
+    // rollover blocks the third key of Shift + W + C.
+    if (SPRINT_CODES.has(event.code) && performance.now() - this.sprintReleasedAt <= DOUBLE_TAP_MS) {
+      this.requestSlide();
+    }
     if (event.code === 'KeyR') this.reloadQueued = true;
     if (event.code.startsWith('Digit')) {
       const n = Number(event.code.slice(5));
@@ -89,6 +127,7 @@ export class InputController {
 
   private handleKeyUp = (event: KeyboardEvent): void => {
     this.keys.delete(event.code);
+    if (SPRINT_CODES.has(event.code)) this.sprintReleasedAt = performance.now();
   };
 
   private handleBlur = (): void => {
@@ -111,6 +150,13 @@ export class InputController {
       return;
     }
     if (event.button === 0) this.fireHeld = true;
+    // Mouse buttons are not part of the keyboard matrix, so this is the slide
+    // trigger that never gets swallowed by a keyboard that cannot report three
+    // keys at once.
+    if (event.button === 2) {
+      event.preventDefault();
+      this.requestSlide();
+    }
   };
 
   private handleMouseUp = (event: MouseEvent): void => {

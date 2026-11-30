@@ -71,7 +71,8 @@ server's own settings are in [Deploying](#deploying).
 | --- | --- |
 | `WASD` | Move |
 | `Shift` | Sprint |
-| `Ctrl` / `C` | Slide from a sprint (burst of speed, low profile, cooldown) |
+| `C` / `Ctrl` / right mouse | Slide from a sprint (burst of speed, low profile, cooldown) |
+| `Shift` twice | Slide, for keyboards that cannot report Shift + W + C at once (two-key rollover, common on Chromebooks) |
 | `Space` | Jump |
 | Mouse | Aim (over-the-shoulder third person) |
 | Left mouse | Fire / swing / use |
