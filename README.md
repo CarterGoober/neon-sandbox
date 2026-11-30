@@ -9,8 +9,9 @@ in this repository. Nothing is derived from another game's assets.
 
 **Current state: milestone 2 in progress — online 1v1 two ways: a peer-to-peer
 duel that needs no server at all, and the hosted-WebSocket duel for when you have
-one; plus the milestone-1 bot practice.** Accounts, unlocks and persistence are
-still ahead; see the roadmap at the end.
+one; plus bot practice in 1v1 and 2v2. Every mode is now best of three rounds,
+with one life per round and a camera that stays with your body before spectating.**
+Accounts, unlocks and persistence are still ahead; see the roadmap at the end.
 
 **Play it in the browser: <https://roblox-rivals-copy-bylw1c.freebuff.site/>** — the
 deployed client build. Practice vs bots runs entirely in your tab, and **HOST
@@ -40,10 +41,11 @@ Online works without the server: press **HOST ONLINE**, send the invite it gives
 you to the other player, paste their reply back, and they paste the invite and the
 answer. The host's tab runs the match and the guest plays from it. With
 `npm run server` running, **SERVER DUEL** in two tabs is the hosted version of the
-same duel and needs no code exchange. **PRACTICE VS BOTS** starts the offline 2v2
-skirmish (VEX on your side, NULL-7 and KILN against you) with the same simulation
-run in the tab. **EASY / MEDIUM / HARD** above the button pick the bot tier;
-MEDIUM is the default, HARD is the brain as tuned below.
+same duel and needs no code exchange. **PRACTICE VS BOTS** starts the offline
+match with the same simulation run in the tab. The **1V1 / 2V2** switch above the
+button picks the format: 1v1 is you against KILN, 2v2 adds VEX on your side and
+NULL-7 against you. **EASY / MEDIUM / HARD** beneath it picks the bot tier; MEDIUM
+is the default, HARD is the brain as tuned below.
 
 To serve the built client and the socket from one process:
 
@@ -94,7 +96,7 @@ src/shared/            AUTHORITATIVE SIMULATION (no DOM, no three.js)
   combat.ts            camera/aim rig, hurtboxes, hitscan tracing, falloff
   weapons.ts           data-driven weapon table
   bots.ts              bot brains that emit the same InputFrames as a human
-  match.ts             the match loop: weapons, damage, respawn, score
+  match.ts             the match loop: weapons, damage, rounds, score
   protocol.ts          the wire contract shared by client and server
 server/                Node room server (the authority)
   index.ts             HTTP + static files, WebSocket upgrade, session/queue
@@ -108,7 +110,7 @@ src/client/            three.js client
   net/webrtc.ts        invite/reply code exchange over a WebRTC data channel
   net/transport.ts     the small surface every transport implements
   render/              scene, arena, character, weapon models, effects, textures
-  ui/hud.ts            inventory, vitals, crosshair, kill feed, respawn
+  ui/hud.ts            inventory, vitals, crosshair, kill feed, round banner, spectate
   audio.ts             procedural WebAudio weapons, hits, movement, UI
   input.ts             pointer-lock mouse aim + keyboard edges
   main.ts              boot, lobby, transport switch, camera, event routing
@@ -152,19 +154,50 @@ scripts/               headless measurement, simulation and network checks
   sequence above the server's last applied frame, otherwise every fresh input
   would look stale and be dropped. If the grace expires, the match is forfeited
   to the player who stayed.
-- **Match end.** First to 15 eliminations wins; both clients get the final score
-  and a result screen. Leaving the queue is supported; the room cleans itself up.
+- **Match end.** Best of three rounds; the first side to two round wins takes it
+  and both clients get the final round score and a result screen. Leaving the
+  queue is supported; the room cleans itself up.
 - **Public-facing behaviour.** `GET /health` reports rooms, sessions and queued
   players; per-address caps bound sockets and queue slots (only trusting
   `X-Forwarded-For` when `TRUST_PROXY` is set); a peer that stops answering pings
   is dropped; and `SIGTERM` refuses new play, closes clients with a going-away
   frame and exits cleanly. `npm run net-smoke` checks every one of those.
 
+### Rounds, death and spectating
+
+Every mode - 1v1 or 2v2 practice in the tab, the peer duel and the server duel -
+plays the same best-of-three, because the round rules live in the shared `Match`
+rather than in any one transport.
+
+- **A round is one life.** There is no respawn while the round is live: a downed
+  player stays down until the round is decided. A round ends the moment a team has
+  nobody standing, and the other side takes it. If both teams are wiped on the
+  same tick the round is a replay, not a double win.
+- **First to two round wins takes the match.** The top bar shows round wins in the
+  two score slots and the round number beside the mode (or `NEXT ROUND n` during
+  the intermission). Eliminations are still counted, but only as stats.
+- **The reset is total.** When the intermission ends everyone returns at a spawn
+  with full health, a full magazine and the default loadout; corpses from the last
+  round are cleared with the same reset.
+- **Intermission.** Six seconds in the peer and server duels, so the round result
+  is readable. In practice it is 3.4 s: a lost round restarts in about the time the
+  burial takes instead of making you wait out the full beat. A banner calls the
+  round start, the round result and the running round wins.
+- **Your death is yours to watch.** The camera holds on your own body for three
+  seconds - the burial beat - and only then cuts to a living teammate, whose
+  third-person view you watch until the reset. If nobody is left standing, the
+  camera keeps the grave in frame instead of staring at a wall. The HUD line reads
+  `BURIED 3`, `ELIMINATED` or `SPECTATING <name>`.
+
+The death camera leans in from just over the body; the spectator camera is a wider
+orbit around the teammate. Both are pure camera placement, so they work from every
+transport without touching the simulation.
+
 ### Bots
 
 `src/shared/bots.ts` is a perception-limited opponent, not an aimbot. It fires
 only with a clear `traceShot` line of sight, leads a target that is moving, scales
-its aim error with distance and with the target's speed, sticks to one target
+its aim error with the target's speed, sticks to one target
 instead of flicking between two, patrols map points when it knows nothing, and
 probes for walls before it walks. Each bot rolls its own reaction time, turn rate
 and burst pattern, reloads an empty magazine, heals when hurt and out of the
@@ -178,26 +211,35 @@ jump also turns the strafe over, so it is a direction change rather than a hop o
 the spot, and every weapon stays out for a beat before another can replace it -
 including the patch kit, which is held while the bot is patching up and dropped
 the moment an enemy can see it. Measured over two minutes of bot-versus-bot:
-15.5-16.8 jumps and 8.8-16.5 weapon swaps per bot, 7-8 % of its time airborne,
-rifle out 69-85 % of the time.
+13-18 jumps and 17-23 weapon swaps per bot, 6.7-8.8 % of its time airborne, a
+jump every 6.8-7.5 s, rifle out 15-22 % of the time.
 
 ### Difficulty
 
 **EASY / MEDIUM / HARD** in the lobby set the tier for every bot in a practice
 match. All three run the same perception, movement, weapons and line-of-sight
-rules; a tier only changes reaction time, aim jitter, turn rate, burst
-discipline, aggression and how readily it commits to close-range weapons.
+rules; a tier only changes reaction time, aim jitter, turn rate, burst discipline,
+how long it must hold its aim before a burst, aggression and how readily it
+commits to close-range weapons.
 
-| Tier | First hit, strafing target at 12 m | Accuracy, still target at 12 m | Damage in a 120 s duel (6 seeds) |
-| --- | --- | --- | --- |
-| EASY | 2.83 s | 47 % | 417-443 |
-| MEDIUM | 1.08 s | 52 % | 734-883 |
-| HARD | 0.38 s | 60 % | 1590-1862 |
+EASY is tuned to be forgiving rather than free: it still closes, shoots and reloads,
+but it misses more than two shots in three at range. Its aim error is deliberately
+wider and it has to settle its aim briefly before it may shoot, which is what a
+beginner notices - an opponent that is slow to commit rather than one that never
+lines up.
 
-Head-to-head in the real arena, six 120 s seeds in each direction: HARD beat
-MEDIUM 10/12 (9.3-4.7 and 11.7-3.8 kills), MEDIUM beat EASY 6/6 (9.5-2.3), HARD
-beat EASY 6/6 (9.2-1.8). Same-tier mirrors split 2/6 and 3/6, so the tier gap is
-larger than the side bias.
+| Tier | First hit, still target (12 m) | Accuracy, still target (12 m) | Hits in 20 s | Matches won vs the tier below |
+| --- | --- | --- | --- | --- |
+| EASY | 2.2 s | 26 % | 12 | - |
+| MEDIUM | 1.9 s | 68 % | 44 | 4.7/4.8 vs EASY |
+| HARD | 0.36 s | 97 % | 93 | 3.3/4.2 and 3.9/4.2 vs MEDIUM |
+
+Those numbers come from the bench with the shooter's position held at 12 m, so
+"accuracy at 12 m" is not diluted by the bot walking in first; a strafing target
+drops EASY to 15 %, because its aim error grows with the target's speed. In the
+real arena the approach still matters, and head-to-head the same bench reports
+MEDIUM beating EASY 4.7/4.8 matches and HARD beating EASY 5.5/5.5, while the
+mirrors split 2.5/4.7 and 1.5/3.3 - the tier gap is larger than the side bias.
 
 Head-to-head against the previous brain, five 120 s matches in the real arena,
 both players driven by the respective brain:
@@ -218,7 +260,7 @@ ONLINE** and **JOIN ONLINE** add a second online path that needs no host at all:
 - **One authority still.** The host's tab runs the same `Match` the Node room
   runs, at the same fixed 30 Hz, applying its own input frames and the guest's.
   It ships snapshots at 15 Hz with an ack of the last guest frame it used, and
-  ends the duel at 15 eliminations.
+  ends the duel on the same best-of-three round rules as the server room.
 - **The guest predicts only itself**, exactly like the socket client: re-base on
   the snapshot, replay the frames still in flight, smooth the leftover error.
   Health, ammo and score are never predicted.
@@ -240,7 +282,7 @@ PASS  guest prediction stays close to the authority  prediction differs by 0.000
 PASS  host and guest agree on the score            0-0 vs 0-0
 PASS  host damage reaches the guest                5 hits, guest health 0
 PASS  a tampered input frame is clamped            forward 1, right -1, pitch 1.35, slot 3
-PASS  leaving the duel ends it for the host        host saw score 1-0
+PASS  leaving the duel ends it for the host        host saw {"winner":0,"rounds":[1,0]}
 ```
 
 ## Measured results
@@ -259,12 +301,13 @@ slide cooldown blocks immediate re-slide: yes
 slide from a standstill is refused: yes
 ```
 
-`npm run smoke` — 29/29 checks pass, including the cover, movement, difficulty and bot regressions:
+`npm run smoke` — 35/35 checks pass, including the round rules, cover, movement,
+difficulty and bot regressions:
 
 ```
 PASS  fire rate limited to weapon rpm           10 shots in the first 1.0s (rifle 640 rpm)
 PASS  hitscan registers damage                  5 hits, 120 damage at 8 m
-PASS  kill awards score                         1 kill, score 1-0
+PASS  a kill awards score and ends the round      1 kills, score 1-0, phase intermission
 PASS  magazine empties and auto-reloads         31 shots, reload started
 PASS  shooter unharmed by own shots             shooter health 100
 PASS  camera stays out of the wall at your back shot origin x=-22.86 (wall face -23.00)
@@ -287,22 +330,29 @@ PASS  bot slides to close a long gap            1 slides while chasing from 27 m
 PASS  bot patches up when hurt and out of the fight 1 heals at 40 HP
 PASS  bot never fires through cover, and does fire when clear
                                                 0 shots at a walled target, 4 once it was visible
-PASS  two bots duel to a score                  5 kills in 40s, 1-4 (moved 25.3 / 34.1 m)
+PASS  two bots play a best-of-three to the end  0-2 after 2 rounds, 2 kills (moved 15.6 / 32.1 m)
 PASS  bot jumps to break the aim line           1 jumps under fire in 4s
 PASS  bot switches to its close-range weapon and keeps it out
                                                 60 of 60 ticks holding the shotgun at 6 m
-PASS  harder bots are measurably sharper         hits at 12 m: easy 25.7, medium 26.7, hard 32.3;
-                                                first hit 1.37s -> 1.29s -> 0.48s
-PASS  every difficulty still fights              easy landed 25.7 hits in 20 s
+PASS  harder bots are measurably sharper         hits at 12 m: easy 12.0, medium 48.7, hard 100.7;
+                                                first hit 2.21s -> 1.26s -> 0.38s
+PASS  easy bots are forgiving at range          25% accuracy on a still target at 12 m
+                                                (12.0 hits / 47 shots)
+PASS  every difficulty still fights              easy landed 12.0 hits in 20 s
+PASS  a team wipe takes the round               intermission, rounds 1-0
+PASS  the next round resets everyone            round 2, you alive true at 100 HP, foe alive true
+PASS  no respawn while the round is live         alive false, phase live after 4 s dead
+PASS  the last player down loses the round      rounds 1-1, phase intermission
+PASS  two round wins take the match             over, rounds 2-1 after 3
 ```
 
-`npm run net-smoke` — 33/33 checks pass against the real server. Seventeen cover
+`npm run net-smoke` — 34/34 checks pass against the real server. Eighteen cover
 the duel with two genuine WebSocket clients: pairing, opposite teams, snapshots,
 authoritative movement, forged damage ignored, nonsense input clamped, malformed
 messages survived, server-computed hits, disconnect announced, reconnect resumed
 with the same player and score, room still ticking, client sequences rebased above
-the server ack, score limit ending the duel with a winner, and an expired grace
-forfeiting to the player who stayed. Sixteen cover the public-facing surface:
+the server ack, one round not ending the duel, two round wins ending it with the
+round score, and an expired grace forfeiting to the player who stayed. Sixteen cover the public-facing surface:
 `/health` JSON, its `no-store` header and live connection count; the SPA fallback
 and asset content types; five path-traversal attempts that never escape `dist/`;
 per-address connection and queue caps that reject a surplus socket with `1008`
@@ -312,7 +362,7 @@ while one that does stays connected; and a spawned server that answers `/health`
 sends a going-away close on `SIGTERM` and exits 0.
 
 `npm run typecheck` is clean under `strict` with `noUnusedLocals`, and
-`npm run build` produces `dist/` (`528 kB` JS, `11.2 kB` CSS before gzip).
+`npm run build` produces `dist/` (`548 kB` JS, `12.9 kB` CSS before gzip).
 
 ## Deploying
 
@@ -436,7 +486,7 @@ two-player room with bot practice alongside it.
 `GET /health` (and `/healthz`) answers with JSON, never cached:
 
 ```json
-{"status":"ok","uptimeSec":42,"protocol":2,"connections":2,"sessions":2,"rooms":1,"queued":0}
+{"status":"ok","uptimeSec":42,"protocol":3,"connections":2,"sessions":2,"rooms":1,"queued":0}
 ```
 
 During a shutdown it returns `503` with `"status":"shutting_down"`, so a load

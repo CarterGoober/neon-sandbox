@@ -1,6 +1,6 @@
 import type { Arena } from '../../shared/arena';
 import { stepMovement } from '../../shared/movement';
-import { nextSeq, SCORE_LIMIT, TICK_HZ } from '../../shared/protocol';
+import { nextSeq, TICK_HZ } from '../../shared/protocol';
 import { add, length, scale, sub, v3 } from '../../shared/math';
 import type { InputFrame, PlayerState, SimEvent, Snapshot, Vec3 } from '../../shared/types';
 import { bracketSnapshots, clonePlayerState, interpolatePlayer } from './interpolation';
@@ -11,7 +11,7 @@ export interface GuestOptions {
   arena: Arena;
   name: string;
   link: Link;
-  onOver?(result: { winner: number; score: [number, number] }): void;
+  onOver?(result: { winner: number; rounds: [number, number] }): void;
   onStatus?(text: string): void;
 }
 
@@ -62,7 +62,7 @@ export class GuestTransport implements Transport {
       }
       if (message.t === 'over') {
         this.finished = true;
-        this.options.onOver?.({ winner: message.winner, score: message.score });
+        this.options.onOver?.({ winner: message.winner, rounds: message.rounds });
         return;
       }
       if (message.t === 'bye') this.loseConnection();
@@ -78,7 +78,16 @@ export class GuestTransport implements Transport {
 
   latest(): Snapshot {
     return (
-      this.snapshots[this.snapshots.length - 1] ?? { time: 0, tick: 0, players: [], score: [0, 0] }
+      this.snapshots[this.snapshots.length - 1] ?? {
+        time: 0,
+        tick: 0,
+        players: [],
+        score: [0, 0],
+        round: 1,
+        roundWins: [0, 0],
+        phase: 'live',
+        phaseEndsAt: 0,
+      }
     );
   }
 
@@ -165,8 +174,8 @@ export class GuestTransport implements Transport {
   private loseConnection(): void {
     if (this.finished) return;
     this.finished = true;
-    const [red, cyan] = this.latest().score;
-    this.options.onOver?.({ winner: red === cyan ? -1 : red > cyan ? 0 : 1, score: [red, cyan] });
+    const [red, cyan] = this.latest().roundWins;
+    this.options.onOver?.({ winner: red === cyan ? -1 : red > cyan ? 0 : 1, rounds: [red, cyan] });
     this.options.onStatus?.('OPPONENT LEFT');
   }
 
@@ -182,10 +191,10 @@ export class GuestTransport implements Transport {
       return;
     }
     this.reconcile(authoritative, snapshot.time);
-    if (snapshot.score[0] >= SCORE_LIMIT || snapshot.score[1] >= SCORE_LIMIT) {
+    if (snapshot.phase === 'over') {
       this.finished = true;
-      const [red, cyan] = snapshot.score;
-      this.options.onOver?.({ winner: red === cyan ? -1 : red > cyan ? 0 : 1, score: [red, cyan] });
+      const [red, cyan] = snapshot.roundWins;
+      this.options.onOver?.({ winner: red === cyan ? -1 : red > cyan ? 0 : 1, rounds: [red, cyan] });
     }
   }
 

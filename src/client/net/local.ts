@@ -12,6 +12,9 @@ export interface LocalTransportOptions {
   bots: Array<{ id: string; name: string; team: number }>;
   /** Tier every bot in this practice match plays at. */
   difficulty?: BotDifficulty;
+  /** Practice restarts a lost round quickly instead of waiting the full 6 s. */
+  intermissionSeconds?: number;
+  onOver?(result: { winner: number; rounds: [number, number] }): void;
 }
 
 /**
@@ -24,12 +27,15 @@ export class LocalTransport implements Transport {
   readonly mode = 'practice' as const;
 
   private readonly match: Match;
+  private readonly onOver?: (result: { winner: number; rounds: [number, number] }) => void;
   private accumulator = 0;
   private snapshots: Snapshot[] = [];
+  private finished = false;
 
   constructor(arena: Arena, options: LocalTransportOptions) {
-    this.match = new Match(arena, 0x5a4db0);
+    this.match = new Match(arena, 0x5a4db0, options.intermissionSeconds);
     this.localId = options.id;
+    this.onOver = options.onOver;
     this.match.addPlayer({ id: options.id, name: options.name, team: options.team });
     for (const bot of options.bots) {
       this.match.addPlayer({
@@ -84,6 +90,12 @@ export class LocalTransport implements Transport {
       ticks++;
     }
     while (this.snapshots.length > 32) this.snapshots.shift();
+
+    if (this.match.phase === 'over' && !this.finished) {
+      this.finished = true;
+      const [red, cyan] = this.match.roundWins;
+      this.onOver?.({ winner: red === cyan ? -1 : red > cyan ? 0 : 1, rounds: [red, cyan] });
+    }
   }
 
   /**

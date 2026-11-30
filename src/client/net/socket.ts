@@ -18,7 +18,11 @@ export interface DuelEvents {
   onWelcome?(token: string): void;
   onQueue?(waitedMs: number): void;
   onMatch?(info: MatchInfo): void;
-  onOver?(result: { winner: number; score: [number, number]; reason: 'score' | 'disconnect' }): void;
+  onOver?(result: {
+    winner: number;
+    rounds: [number, number];
+    reason: 'rounds' | 'disconnect';
+  }): void;
   onOpponent?(state: 'left' | 'back'): void;
   onError?(message: string): void;
 }
@@ -89,6 +93,10 @@ export class SocketTransport implements Transport {
         tick: 0,
         players: [],
         score: [0, 0],
+        round: 1,
+        roundWins: [0, 0],
+        phase: 'live',
+        phaseEndsAt: 0,
       }
     );
   }
@@ -281,7 +289,7 @@ export class SocketTransport implements Transport {
       case 'over':
         this.events.onOver?.({
           winner: message.winner,
-          score: message.score,
+          rounds: message.rounds,
           reason: message.reason,
         });
         return;

@@ -1,6 +1,5 @@
 import type { Arena } from '../../shared/arena';
 import { Match, TICK_RATE } from '../../shared/match';
-import { SCORE_LIMIT } from '../../shared/protocol';
 import type { InputFrame, PlayerState, SimEvent, Snapshot } from '../../shared/types';
 import { bracketSnapshots, interpolatePlayer } from './interpolation';
 import { sanitiseFrame, type Link } from './link';
@@ -11,7 +10,7 @@ export interface HostOptions {
   name: string;
   opponent: string;
   link: Link;
-  onOver?(result: { winner: number; score: [number, number] }): void;
+  onOver?(result: { winner: number; rounds: [number, number] }): void;
   onStatus?(text: string): void;
 }
 
@@ -137,7 +136,7 @@ export class HostTransport implements Transport {
       });
     }
 
-    if (this.match.score[0] >= SCORE_LIMIT || this.match.score[1] >= SCORE_LIMIT) this.end('score');
+    if (this.match.phase === 'over') this.end('rounds');
   }
 
   releaseInput(): void {
@@ -151,12 +150,19 @@ export class HostTransport implements Transport {
     this.link.close();
   }
 
-  private end(reason: 'score' | 'disconnect'): void {
+  private end(reason: 'rounds' | 'disconnect'): void {
     if (this.finished) return;
     this.finished = true;
-    const [red, cyan] = this.match.score;
-    const winner = red === cyan ? -1 : red > cyan ? 0 : 1;
-    this.link.send({ t: 'over', winner, score: [red, cyan], reason });
-    this.options.onOver?.({ winner, score: [red, cyan] });
+    const rounds: [number, number] = [this.match.roundWins[0], this.match.roundWins[1]];
+    const winner =
+      reason === 'disconnect'
+        ? (this.match.getPlayer(this.localId)?.team ?? 0)
+        : rounds[0] === rounds[1]
+          ? -1
+          : rounds[0] > rounds[1]
+            ? 0
+            : 1;
+    this.link.send({ t: 'over', winner, rounds, reason });
+    this.options.onOver?.({ winner, rounds });
   }
 }

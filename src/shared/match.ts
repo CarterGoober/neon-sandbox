@@ -1,10 +1,12 @@
 import type { Arena } from './arena';
+import { INTERMISSION_SECONDS, ROUNDS_TO_WIN } from './protocol';
 import type {
   GunDef,
   HealDef,
   InputFrame,
   MeleeDef,
   PlayerState,
+  RoundPhase,
   ShotRay,
   SimEvent,
   Snapshot,
@@ -17,7 +19,6 @@ import { distance, mulberry32, v3 } from './math';
 import { BotBrain, type BotDifficulty } from './bots';
 
 export const TICK_RATE = 30;
-export const RESPAWN_DELAY = 3;
 export const MAX_HEALTH = 100;
 /**
  * How long a player may go without sending an input frame before the sim treats
@@ -60,8 +61,16 @@ export class Match {
   now = 0;
   tickIndex = 0;
   players: PlayerState[] = [];
+  /** Eliminations per team, kept as stats; rounds decide the match. */
   score: [number, number] = [0, 0];
+  round = 1;
+  roundWins: [number, number] = [0, 0];
+  phase: RoundPhase = 'live';
+  /** Sim time the current intermission ends. */
+  phaseEndsAt = 0;
   events: SimEvent[] = [];
+
+  private readonly intermissionSeconds: number;
 
   private inputs = new Map<string, InputFrame>();
   /** Sim time of the last frame each player actually sent. */
@@ -69,9 +78,10 @@ export class Match {
   private bots = new Map<string, BotBrain>();
   private rng: () => number;
 
-  constructor(arena: Arena, seed = 0x5eed) {
+  constructor(arena: Arena, seed = 0x5eed, intermissionSeconds = INTERMISSION_SECONDS) {
     this.arena = arena;
     this.rng = mulberry32(seed);
+    this.intermissionSeconds = Math.max(0, intermissionSeconds);
   }
 
   addPlayer(opts: AddPlayerOptions): PlayerState {
@@ -149,9 +159,12 @@ export class Match {
     this.now += dt;
     this.tickIndex++;
 
-    for (const p of this.players) {
-      if (!p.alive && this.now >= p.respawnAt) this.respawn(p);
+    // Between rounds the world is frozen: no movement, no shooting, no regen.
+    if (this.phase === 'intermission') {
+      if (this.now >= this.phaseEndsAt) this.startRound();
+      return;
     }
+    if (this.phase === 'over') return;
 
     for (const p of this.players) {
       if (!p.alive) continue;
@@ -165,6 +178,57 @@ export class Match {
       this.updateWeapon(p, input);
       this.regenerate(p, dt);
     }
+
+    this.checkRoundEnd();
+  }
+
+  /**
+   * One team standing takes the round. Both teams wiped on the same tick is a
+   * draw and the round is replayed rather than handed to either side.
+   */
+  private checkRoundEnd(): void {
+    if (this.players.length < 2) return;
+    const teams = [...new Set(this.players.map((p) => p.team))];
+    if (teams.length < 2) return;
+    const standing = teams.filter((team) => this.players.some((p) => p.team === team && p.alive));
+    if (standing.length > 1) return;
+    this.endRound(standing.length === 1 ? standing[0] : -1);
+  }
+
+  private endRound(winner: number): void {
+    if (this.phase !== 'live') return;
+    if (winner >= 0) this.roundWins[winner] = (this.roundWins[winner] ?? 0) + 1;
+    this.events.push({
+      type: 'roundEnd',
+      round: this.round,
+      winner,
+      roundWins: [this.roundWins[0], this.roundWins[1]],
+    });
+
+    const champion =
+      this.roundWins[0] >= ROUNDS_TO_WIN ? 0 : this.roundWins[1] >= ROUNDS_TO_WIN ? 1 : -1;
+    if (champion >= 0) {
+      this.phase = 'over';
+      this.phaseEndsAt = this.now;
+      this.events.push({
+        type: 'matchEnd',
+        winner: champion,
+        roundWins: [this.roundWins[0], this.roundWins[1]],
+      });
+      return;
+    }
+
+    this.phase = 'intermission';
+    this.phaseEndsAt = this.now + this.intermissionSeconds;
+  }
+
+  /** Fresh round: everyone back on a spawn with full health, ammo and charges. */
+  private startRound(): void {
+    this.round++;
+    this.phase = 'live';
+    this.phaseEndsAt = 0;
+    for (const p of this.players) this.respawn(p);
+    this.events.push({ type: 'roundStart', round: this.round });
   }
 
   snapshot(): Snapshot {
@@ -173,6 +237,10 @@ export class Match {
       tick: this.tickIndex,
       players: this.players.map(clonePlayer),
       score: [this.score[0], this.score[1]],
+      round: this.round,
+      roundWins: [this.roundWins[0], this.roundWins[1]],
+      phase: this.phase,
+      phaseEndsAt: this.phaseEndsAt,
     };
   }
 
@@ -371,7 +439,9 @@ export class Match {
 
     target.alive = false;
     target.deaths++;
-    target.respawnAt = this.now + RESPAWN_DELAY;
+    // No respawn timer: a round is one life each, and the next round puts
+    // everyone back on a spawn at once.
+    target.respawnAt = 0;
     target.vel = v3();
     target.sliding = false;
     target.reloadEndsAt = 0;

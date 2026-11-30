@@ -3,7 +3,6 @@ import { Match, TICK_RATE } from '../src/shared/match';
 import type { InputFrame, SimEvent } from '../src/shared/types';
 import {
   RECONNECT_GRACE_MS,
-  SCORE_LIMIT,
   SNAPSHOT_HZ,
   type MatchInfo,
   type ServerMessage,
@@ -140,9 +139,9 @@ export class Room {
       this.expireAbsent();
       if (this.ended) return;
 
-      const [red, cyan] = this.match.score;
-      if (red >= SCORE_LIMIT || cyan >= SCORE_LIMIT) {
-        this.finish('score', red === cyan ? -1 : red > cyan ? 0 : 1);
+      if (this.match.phase === 'over') {
+        const [red, cyan] = this.match.roundWins;
+        this.finish('rounds', red === cyan ? -1 : red > cyan ? 0 : 1);
         return;
       }
     }
@@ -193,12 +192,12 @@ export class Room {
     }
   }
 
-  private finish(reason: 'score' | 'disconnect', winner: number): void {
+  private finish(reason: 'rounds' | 'disconnect', winner: number): void {
     if (this.ended) return;
     this.ended = true;
-    const score: [number, number] = [this.match.score[0], this.match.score[1]];
+    const rounds: [number, number] = [this.match.roundWins[0], this.match.roundWins[1]];
     this.sendSnapshot();
-    this.broadcast({ t: 'over', winner, score, reason });
+    this.broadcast({ t: 'over', winner, rounds, reason });
     this.onClose(this);
   }
 }

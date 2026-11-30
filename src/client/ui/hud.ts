@@ -1,4 +1,4 @@
-import type { PlayerState } from '../../shared/types';
+import type { PlayerState, RoundPhase } from '../../shared/types';
 import { WEAPONS } from '../../shared/weapons';
 import { MOVE } from '../../shared/movement';
 import { clamp } from '../../shared/math';
@@ -28,8 +28,13 @@ export class Hud {
   private regenHint = must('regen-hint');
   private scoreRed = must('score-red');
   private scoreCyan = must('score-cyan');
+  private roundLabel = must('round-label');
   private respawn = must('respawn');
-  private respawnCount = must('respawn-count');
+  private respawnStatus = must('respawn-status');
+  private bannerEl = must('round-banner');
+  private bannerTitle = must('round-banner-title');
+  private bannerSub = must('round-banner-sub');
+  private bannerTimer = 0;
   private hitmarkerEl = must('hitmarker');
   private crosshair = must('crosshair');
   private slideFill = must('slide-fill');
@@ -129,18 +134,34 @@ export class Hud {
     this.vignette.style.opacity = String(Math.min(0.52, this.damageFlash * 0.62 + (p.alive && hp <= 30 ? 0.1 : 0)));
   }
 
-  setScore(red: number, cyan: number): void {
-    this.scoreRed.textContent = String(red);
-    this.scoreCyan.textContent = String(cyan);
+  /** Round wins live in the score slots; the round number sits beside the mode. */
+  setRound(round: number, wins: [number, number], phase: RoundPhase, endsIn: number): void {
+    this.scoreRed.textContent = String(wins[0]);
+    this.scoreCyan.textContent = String(wins[1]);
+    this.roundLabel.textContent =
+      phase === 'intermission'
+        ? `NEXT ROUND ${Math.max(1, Math.ceil(endsIn))}`
+        : phase === 'over'
+          ? 'FINAL'
+          : `ROUND ${round}`;
   }
 
-  setRespawn(seconds: number | null): void {
-    if (seconds === null) {
+  setRespawn(status: string | null): void {
+    if (status === null) {
       this.respawn.classList.add('hidden');
       return;
     }
     this.respawn.classList.remove('hidden');
-    this.respawnCount.textContent = seconds.toFixed(1);
+    this.respawnStatus.textContent = status;
+  }
+
+  /** Short centre-screen callout for round start and round result. */
+  banner(title: string, sub: string, ms = 2200): void {
+    this.bannerTitle.textContent = title;
+    this.bannerSub.textContent = sub;
+    this.bannerEl.classList.remove('hidden');
+    window.clearTimeout(this.bannerTimer);
+    this.bannerTimer = window.setTimeout(() => this.bannerEl.classList.add('hidden'), ms);
   }
 
   hitmarker(killed: boolean): void {

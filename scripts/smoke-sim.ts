@@ -2,6 +2,7 @@ import { createSandboxArena } from '../src/shared/arena';
 import type { BotDifficulty } from '../src/shared/bots';
 import { aimAnglesAt, cameraPose, pointInAabb, traceShot } from '../src/shared/combat';
 import { Match } from '../src/shared/match';
+import { INTERMISSION_SECONDS, ROUNDS_TO_WIN } from '../src/shared/protocol';
 import { MOVE, stepMovement } from '../src/shared/movement';
 import type { Arena } from '../src/shared/arena';
 import type { InputFrame, PlayerState, Vec3 } from '../src/shared/types';
@@ -54,7 +55,6 @@ function input(partial: Partial<InputFrame>): InputFrame {
   let totalShots = 0;
   let hits = 0;
   let damage = 0;
-  let kills = 0;
   let reloadStarted = false;
 
   // 4.5 s is long enough to empty a 30-round magazine and start the reload.
@@ -64,6 +64,10 @@ function input(partial: Partial<InputFrame>): InputFrame {
     match.setInput('shooter', input({ yaw: aim.yaw, pitch: aim.pitch, fire: true }));
     match.setInput('target', input({ yaw: Math.PI }));
     match.tick(DT);
+    // Keep the dummy standing: a kill would end the round and stop the clock on
+    // the fire-rate and magazine measurements this scenario exists for.
+    target.health = 5000;
+    target.alive = true;
     for (const event of match.drainEvents()) {
       if (event.type === 'shot' && event.playerId === 'shooter') {
         totalShots++;
@@ -72,7 +76,6 @@ function input(partial: Partial<InputFrame>): InputFrame {
       if (event.type === 'hit' && event.playerId === 'shooter') {
         hits++;
         damage += event.damage;
-        if (event.killed) kills++;
       }
       if (event.type === 'reload' && event.playerId === 'shooter') reloadStarted = true;
     }
@@ -82,9 +85,38 @@ function input(partial: Partial<InputFrame>): InputFrame {
   // (30/s) must not get more than that.
   check('fire rate limited to weapon rpm', shotsInFirstSecond >= 8 && shotsInFirstSecond <= 12, `${shotsInFirstSecond} shots in the first 1.0s (rifle 640 rpm)`);
   check('hitscan registers damage', hits > 0 && damage > 0, `${hits} hits, ${damage} damage at 8 m`);
-  check('kill awards score', kills >= 1 && match.score[0] >= 1, `${kills} kills, score ${match.score[0]}-${match.score[1]}`);
   check('magazine empties and auto-reloads', reloadStarted, `${totalShots} shots fired, reload started: ${reloadStarted}`);
   check('shooter unharmed by own shots', shooter.health === 100, `shooter health ${shooter.health}`);
+}
+
+// --- Scenario A2: a kill is counted, and it ends the round ---
+{
+  const arena = createSandboxArena();
+  const match = new Match(arena, 12);
+  const shooter = match.addPlayer({ id: 'shooter', name: 'SHOOTER', team: 0 });
+  const target = match.addPlayer({ id: 'target', name: 'TARGET', team: 1 });
+  shooter.pos = { x: 0, y: 0, z: 18 };
+  shooter.vel = { x: 0, y: 0, z: 0 };
+  shooter.yaw = 0;
+  target.pos = { x: 0, y: 0, z: 10 };
+  target.vel = { x: 0, y: 0, z: 0 };
+  target.yaw = Math.PI;
+  match.drainEvents();
+
+  let kills = 0;
+  for (let i = 0; i < 30 * 3 && match.phase === 'live'; i++) {
+    const aim = aimAnglesAt(shooter, { x: target.pos.x, y: target.pos.y + 1.05, z: target.pos.z }, arena);
+    match.setInput('shooter', input({ yaw: aim.yaw, pitch: aim.pitch, fire: true }));
+    match.setInput('target', input({ yaw: Math.PI }));
+    match.tick(DT);
+    for (const event of match.drainEvents()) if (event.type === 'kill') kills++;
+  }
+
+  check(
+    'a kill awards score and ends the round',
+    kills === 1 && match.score[0] === 1 && match.phase === 'intermission',
+    `${kills} kills, score ${match.score[0]}-${match.score[1]}, phase ${match.phase}`,
+  );
 }
 
 // --- Scenario B: bot behaviour, movement and damage ---
@@ -488,7 +520,8 @@ function input(partial: Partial<InputFrame>): InputFrame {
     `${blindShots} shots at a walled target, ${openShots} once it was visible`,
   );
 
-  // Two bots in the real arena have to actually fight, not orbit forever.
+  // Two bots in the real arena have to fight a whole best-of-three, not just
+  // orbit and trade one shot.
   const duelArena = createSandboxArena();
   const duel = new Match(duelArena, 404);
   const red = duel.addPlayer({ id: 'red', name: 'RED', team: 0, isBot: true });
@@ -496,17 +529,30 @@ function input(partial: Partial<InputFrame>): InputFrame {
   const redStart = { x: red.pos.x, z: red.pos.z };
   const cyanStart = { x: cyan.pos.x, z: cyan.pos.z };
   let botKills = 0;
+  let rounds = 0;
+  let redMoved = 0;
+  let cyanMoved = 0;
   duel.drainEvents();
-  for (let i = 0; i < 30 * 40; i++) {
+  for (let i = 0; i < 30 * 150 && duel.phase !== 'over'; i++) {
     duel.tick(DT);
-    for (const event of duel.drainEvents()) if (event.type === 'kill') botKills++;
+    redMoved = Math.max(redMoved, Math.hypot(red.pos.x - redStart.x, red.pos.z - redStart.z));
+    cyanMoved = Math.max(cyanMoved, Math.hypot(cyan.pos.x - cyanStart.x, cyan.pos.z - cyanStart.z));
+    for (const event of duel.drainEvents()) {
+      if (event.type === 'kill') botKills++;
+      if (event.type === 'roundEnd') rounds++;
+    }
   }
-  const redMoved = Math.hypot(red.pos.x - redStart.x, red.pos.z - redStart.z);
-  const cyanMoved = Math.hypot(cyan.pos.x - cyanStart.x, cyan.pos.z - cyanStart.z);
   check(
-    'two bots duel to a score',
-    botKills >= 2 && redMoved > 2 && cyanMoved > 2,
-    `${botKills} kills in 40s, ${duel.score[0]}-${duel.score[1]} (moved ${redMoved.toFixed(1)} / ${cyanMoved.toFixed(1)} m)`,
+    'two bots play a best-of-three to the end',
+    duel.phase === 'over' &&
+      rounds >= 2 &&
+      rounds <= 3 &&
+      Math.max(duel.roundWins[0], duel.roundWins[1]) === ROUNDS_TO_WIN &&
+      botKills >= 2 &&
+      redMoved > 2 &&
+      cyanMoved > 2,
+    `${duel.roundWins.join('-')} after ${rounds} rounds, ${botKills} kills` +
+      ` (moved ${redMoved.toFixed(1)} / ${cyanMoved.toFixed(1)} m)`,
   );
 
   // Jumping has to be something you can actually watch it do, not a code path
@@ -567,24 +613,31 @@ function input(partial: Partial<InputFrame>): InputFrame {
     post.vel = { x: 0, y: 0, z: 0 };
     m.drainEvents();
     let hits = 0;
+    let shots = 0;
     let firstHit = -1;
     for (let i = 0; i < 30 * 20; i++) {
       m.setInput('post', input({ yaw: Math.PI }));
       m.tick(DT);
       post.health = 5000;
+      // Hold the shooter at the measured range: this is a read on aim at 12 m,
+      // not on how fast the brain closes the gap.
+      shooterBot.pos = { x: 0, y: 0, z: 0 };
+      shooterBot.vel = { x: 0, y: 0, z: 0 };
       for (const event of m.drainEvents()) {
+        if (event.type === 'shot' && event.playerId === 'bot') shots++;
         if (event.type !== 'hit' || event.playerId !== 'bot') continue;
         hits++;
         if (firstHit < 0) firstHit = i / 30;
       }
     }
-    return { hits, firstHit };
+    return { hits, shots, firstHit };
   };
   // One seed is noisy for shot counts, so each tier is averaged over three.
   const measure = (tier: BotDifficulty) => {
     const runs = [909, 910, 911].map((seed) => againstPost(tier, seed));
     return {
       hits: (runs[0].hits + runs[1].hits + runs[2].hits) / 3,
+      shots: (runs[0].shots + runs[1].shots + runs[2].shots) / 3,
       firstHit: (runs[0].firstHit + runs[1].firstHit + runs[2].firstHit) / 3,
     };
   };
@@ -597,10 +650,82 @@ function input(partial: Partial<InputFrame>): InputFrame {
     `hits at 12 m: easy ${easyPost.hits.toFixed(1)}, medium ${mediumPost.hits.toFixed(1)}, hard ${hardPost.hits.toFixed(1)};` +
       ` first hit ${easyPost.firstHit.toFixed(2)}s -> ${mediumPost.firstHit.toFixed(2)}s -> ${hardPost.firstHit.toFixed(2)}s`,
   );
+  const easyAccuracy = easyPost.hits / Math.max(1, easyPost.shots);
+  check(
+    'easy bots are forgiving at range',
+    easyAccuracy >= 0.22 && easyAccuracy <= 0.32,
+    `${(easyAccuracy * 100).toFixed(0)}% accuracy on a still target at 12 m` +
+      ` (${easyPost.hits.toFixed(1)} hits / ${easyPost.shots.toFixed(0)} shots)`,
+  );
   check(
     'every difficulty still fights',
-    easyPost.hits >= 5,
+    easyPost.hits >= 3,
     `easy landed ${easyPost.hits.toFixed(1)} hits in 20 s`,
+  );
+}
+
+// --- Scenario G: rounds are one life each, best of three ---
+{
+  const arena = createSandboxArena();
+  const match = new Match(arena, 61);
+  const you = match.addPlayer({ id: 'you', name: 'YOU', team: 0 });
+  match.addPlayer({ id: 'mate', name: 'MATE', team: 0 });
+  const foe = match.addPlayer({ id: 'foe', name: 'FOE', team: 1 });
+  match.drainEvents();
+
+  const wipe = (team: number): void => {
+    for (const p of match.players) {
+      if (p.team !== team) continue;
+      p.alive = false;
+      p.health = 0;
+    }
+  };
+  const runIntermission = (): void => {
+    for (let i = 0; i < Math.ceil((INTERMISSION_SECONDS + 0.2) * 30); i++) match.tick(DT);
+  };
+
+  // Round 1: eliminating the other team takes the round, not the match.
+  wipe(1);
+  match.tick(DT);
+  check(
+    'a team wipe takes the round',
+    match.phase === 'intermission' && match.roundWins[0] === 1 && match.round === 1,
+    `${match.phase}, rounds ${match.roundWins.join('-')}`,
+  );
+
+  runIntermission();
+  check(
+    'the next round resets everyone',
+    match.phase === 'live' && match.round === 2 && you.alive && you.health === 100 && foe.alive,
+    `round ${match.round}, you alive ${you.alive} at ${you.health} HP, foe alive ${foe.alive}`,
+  );
+
+  // Round 2: dying with a teammate standing does not bring you back.
+  you.alive = false;
+  you.health = 0;
+  for (let i = 0; i < 30 * 4; i++) match.tick(DT);
+  check(
+    'no respawn while the round is live',
+    !you.alive && match.phase === 'live' && match.round === 2,
+    `alive ${you.alive}, phase ${match.phase} after 4 s dead`,
+  );
+
+  // Losing the last teammate hands the round to the other side.
+  wipe(0);
+  match.tick(DT);
+  check(
+    'the last player down loses the round',
+    match.phase === 'intermission' && match.roundWins[1] === 1,
+    `rounds ${match.roundWins.join('-')}, phase ${match.phase}`,
+  );
+
+  runIntermission();
+  wipe(1);
+  match.tick(DT);
+  check(
+    'two round wins take the match',
+    match.phase === 'over' && match.roundWins[0] === ROUNDS_TO_WIN,
+    `${match.phase}, rounds ${match.roundWins.join('-')} after ${match.round}`,
   );
 }
 

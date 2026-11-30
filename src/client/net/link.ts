@@ -9,7 +9,7 @@ export type PeerMessage =
   | { t: 'start'; opponent: string }
   | { t: 'input'; frame: InputFrame }
   | { t: 'snapshot'; snapshot: Snapshot; ack: number; events: SimEvent[] }
-  | { t: 'over'; winner: number; score: [number, number]; reason: 'score' | 'disconnect' }
+  | { t: 'over'; winner: number; rounds: [number, number]; reason: 'rounds' | 'disconnect' }
   | { t: 'bye' };
 
 /**

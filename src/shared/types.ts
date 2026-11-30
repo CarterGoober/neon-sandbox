@@ -11,6 +11,9 @@ export interface Aabb {
 
 export type HitZone = 'head' | 'torso' | 'legs';
 
+/** A match is best-of-three rounds; a round is one life per player. */
+export type RoundPhase = 'live' | 'intermission' | 'over';
+
 export type SlotKind = 'gun' | 'melee' | 'heal';
 
 export interface GunDef {
@@ -143,12 +146,21 @@ export type SimEvent =
   | { type: 'jump'; playerId: string }
   | { type: 'slide'; playerId: string }
   | { type: 'respawn'; playerId: string }
-  | { type: 'switch'; playerId: string; slot: number };
+  | { type: 'switch'; playerId: string; slot: number }
+  | { type: 'roundStart'; round: number }
+  | { type: 'roundEnd'; round: number; winner: number; roundWins: [number, number] }
+  | { type: 'matchEnd'; winner: number; roundWins: [number, number] };
 
 export interface Snapshot {
   /** Sim time in seconds. */
   time: number;
   tick: number;
   players: PlayerState[];
+  /** Eliminations per team, kept for the kill feed and stats. */
   score: [number, number];
+  round: number;
+  roundWins: [number, number];
+  phase: RoundPhase;
+  /** Sim time the intermission ends; 0 while a round is live. */
+  phaseEndsAt: number;
 }

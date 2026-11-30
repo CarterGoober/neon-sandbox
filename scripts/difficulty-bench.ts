@@ -57,6 +57,10 @@ function pressure(tier: BotDifficulty, seed: number, moving: boolean) {
     match.setInput('dummy', moving ? input({ right: phase, yaw: Math.PI, sprint: true }) : input({ yaw: Math.PI }));
     match.tick(DT);
     dummy.health = 5000;
+    // Hold the shooter at the range being measured; the dummy is the only one
+    // that moves, so the accuracy read is not diluted by the bot closing in.
+    bot.pos = { x: 0, y: 0, z: 0 };
+    bot.vel = { x: 0, y: 0, z: 0 };
     for (const event of match.drainEvents()) {
       if (event.type === 'shot' && event.playerId === 'bot') shots++;
       if (event.type === 'hit' && event.playerId === 'bot') {
@@ -69,31 +73,56 @@ function pressure(tier: BotDifficulty, seed: number, moving: boolean) {
   return { hits, damage, shots, firstHit: firstHit ?? 20, accuracy: hits / Math.max(1, shots) };
 }
 
+/**
+ * Two tiers over a fixed 120 s window. Matches are best-of-three now, so the
+ * window is filled with as many matches as fit and the unit of comparison is
+ * matches won, with kills and damage accumulated across them.
+ */
 function duel(a: BotDifficulty, b: BotDifficulty, seed: number) {
-  const match = new Match(createSandboxArena(), seed);
-  const pa = match.addPlayer({ id: 'a', name: 'A', team: 0, isBot: true, difficulty: a });
-  const pb = match.addPlayer({ id: 'b', name: 'B', team: 1, isBot: true, difficulty: b });
-  match.drainEvents();
+  const budget = 30 * 120;
+  let ticks = 0;
+  let matches = 0;
+  let winsA = 0;
+  let winsB = 0;
+  let killsA = 0;
+  let killsB = 0;
   let damageA = 0;
   let damageB = 0;
   let reloadDeaths = 0;
   let healDeaths = 0;
-  for (let i = 0; i < 30 * 120; i++) {
-    match.tick(DT);
-    for (const event of match.drainEvents()) {
-      if (event.type === 'hit') {
-        if (event.playerId === pa.id) damageA += event.damage;
-        else damageB += event.damage;
-      }
-      if (event.type === 'kill') {
-        const victim = event.victimId === pa.id ? pa : pb;
-        // Was the loss a trade the bot took while it could not shoot back?
-        if (victim.reloadEndsAt > match.now) reloadDeaths++;
-        if (WEAPONS[victim.loadout[victim.activeSlot] ?? '']?.slotKind === 'heal') healDeaths++;
+
+  while (ticks < budget) {
+    const match = new Match(createSandboxArena(), seed + matches * 17);
+    const pa = match.addPlayer({ id: 'a', name: 'A', team: 0, isBot: true, difficulty: a });
+    const pb = match.addPlayer({ id: 'b', name: 'B', team: 1, isBot: true, difficulty: b });
+    match.drainEvents();
+
+    while (match.phase !== 'over' && ticks < budget) {
+      match.tick(DT);
+      ticks++;
+      for (const event of match.drainEvents()) {
+        if (event.type === 'hit') {
+          if (event.playerId === pa.id) damageA += event.damage;
+          else damageB += event.damage;
+        }
+        if (event.type === 'kill') {
+          const victim = event.victimId === pa.id ? pa : pb;
+          // Was the loss a trade the bot took while it could not shoot back?
+          if (victim.reloadEndsAt > match.now) reloadDeaths++;
+          if (WEAPONS[victim.loadout[victim.activeSlot] ?? '']?.slotKind === 'heal') healDeaths++;
+        }
       }
     }
+
+    if (match.phase !== 'over') break;
+    matches++;
+    killsA += pa.kills;
+    killsB += pb.kills;
+    if (match.roundWins[0] > match.roundWins[1]) winsA++;
+    else if (match.roundWins[1] > match.roundWins[0]) winsB++;
   }
-  return { killsA: pa.kills, killsB: pb.kills, damageA, damageB, reloadDeaths, healDeaths };
+
+  return { killsA, killsB, damageA, damageB, winsA, winsB, matches, reloadDeaths, healDeaths };
 }
 
 function readability(tier: BotDifficulty, seed: number) {
@@ -118,6 +147,12 @@ function readability(tier: BotDifficulty, seed: number) {
   }));
   for (let i = 0; i < 30 * 120; i++) {
     match.tick(DT);
+    // Pin health so the pair keeps fighting for the whole window instead of
+    // ending the match after two rounds; this measures cadence, not round length.
+    for (const bot of bots) {
+      bot.health = 5000;
+      bot.alive = true;
+    }
     for (const event of match.drainEvents()) {
       if (event.type !== 'jump') continue;
       const idx = bots.findIndex((p) => p.id === event.playerId);
@@ -190,7 +225,7 @@ for (const tier of TIERS) {
   );
 }
 
-console.log('\nB. head-to-head over 120 s, 6 seeds (kills / damage, deaths while reloading or healing)');
+console.log('\nB. best-of-three head-to-head over 120 s of sim, 6 seeds (matches won)');
 for (const [a, b] of [
   ['hard', 'hard'],
   ['medium', 'medium'],
@@ -200,10 +235,11 @@ for (const [a, b] of [
   ['hard', 'easy'],
 ] as const) {
   const runs = [11, 22, 33, 44, 55, 66].map((seed) => duel(a, b, seed));
+  const totalMatches = avg(runs.map((r) => r.matches));
   console.log(
-    `${a} vs ${b}:  ${a} ${pad(avg(runs.map((r) => r.killsA)), 4)} kills / ${pad(avg(runs.map((r) => r.damageA)), 4, 0)} dmg` +
+    `${a} vs ${b}:  ${a} won ${avg(runs.map((r) => r.winsA)).toFixed(1)}/${totalMatches.toFixed(1)} matches` +
+      `  ·  ${a} ${pad(avg(runs.map((r) => r.killsA)), 4)} kills / ${pad(avg(runs.map((r) => r.damageA)), 4, 0)} dmg` +
       `  ·  ${b} ${pad(avg(runs.map((r) => r.killsB)), 4)} kills / ${pad(avg(runs.map((r) => r.damageB)), 4, 0)} dmg` +
-      `  ·  ${a} won ${runs.filter((r) => r.killsA > r.killsB).length}/6` +
       `  ·  deaths on reload ${pad(avg(runs.map((r) => r.reloadDeaths)), 4)}` +
       `  on heal ${pad(avg(runs.map((r) => r.healDeaths)), 4)}`,
   );

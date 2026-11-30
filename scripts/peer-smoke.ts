@@ -39,7 +39,7 @@ const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 
 
 const arena = createSandboxArena();
 const [hostLink, guestLink] = memoryLinkPair();
-let hostOver: { winner: number; score: [number, number] } | null = null;
+let hostOver: { winner: number; rounds: [number, number] } | null = null;
 
 const host = new HostTransport({
   arena,

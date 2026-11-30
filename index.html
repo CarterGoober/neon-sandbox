@@ -15,6 +15,7 @@
         <div id="topbar">
           <span class="team red">RED <b id="score-red">0</b></span>
           <span class="mode" id="mode-label">ONLINE 1V1</span>
+          <span class="round" id="round-label">ROUND 1</span>
           <span class="team cyan"><b id="score-cyan">0</b> CYAN</span>
         </div>
 
@@ -46,7 +47,12 @@
 
         <div id="respawn" class="hidden">
           <div class="big">ELIMINATED</div>
-          <div class="sub">RESPAWNING IN <span id="respawn-count">3.0</span></div>
+          <div class="sub" id="respawn-status">BURIED</div>
+        </div>
+
+        <div id="round-banner" class="hidden">
+          <div class="big" id="round-banner-title">ROUND 1</div>
+          <div class="sub" id="round-banner-sub"></div>
         </div>
 
         <div id="vignette"></div>
@@ -73,6 +79,11 @@
               <p id="peer-hint">SEND THE INVITE TO YOUR OPPONENT.</p>
               <textarea id="peer-code" spellcheck="false" autocomplete="off" rows="3"></textarea>
               <button id="peer-next" type="button">CONTINUE</button>
+            </div>
+            <div id="format" role="group" aria-label="Practice format">
+              <span class="caption">FORMAT</span>
+              <button type="button" data-format="1v1" aria-pressed="false">1V1</button>
+              <button type="button" data-format="2v2" class="selected" aria-pressed="true">2V2</button>
             </div>
             <div id="difficulty" role="group" aria-label="Bot difficulty">
               <span class="caption">BOTS</span>

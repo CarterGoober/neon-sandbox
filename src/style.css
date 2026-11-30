@@ -85,6 +85,15 @@ canvas#game {
   letter-spacing: 0.28em;
 }
 
+#topbar .round {
+  padding: 2px 7px;
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  color: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 2px;
+}
+
 /* Vitals */
 #vitals {
   position: absolute;
@@ -489,6 +498,51 @@ canvas#game {
   letter-spacing: 0.22em;
 }
 
+/* Round transitions: a short, loud banner between rounds. */
+#round-banner {
+  position: absolute;
+  left: 50%;
+  top: 26%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  padding: 18px 46px;
+  background: rgba(14, 12, 16, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-left: 3px solid var(--red);
+  border-radius: 3px;
+  backdrop-filter: blur(6px);
+  animation: round-in 180ms ease-out;
+}
+
+#round-banner.hidden {
+  display: none;
+}
+
+#round-banner .big {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #fff;
+}
+
+#round-banner .sub {
+  margin-top: 4px;
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+@keyframes round-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -46%);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+}
+
 #vignette {
   position: absolute;
   inset: 0;
@@ -675,7 +729,8 @@ canvas#game {
   gap: 8px;
 }
 
-#difficulty {
+#difficulty,
+#format {
   display: grid;
   grid-template-columns: auto repeat(3, 1fr);
   align-items: center;
@@ -683,13 +738,19 @@ canvas#game {
   margin-bottom: 8px;
 }
 
-#difficulty .caption {
+#format {
+  grid-template-columns: auto repeat(2, 1fr);
+}
+
+#difficulty .caption,
+#format .caption {
   font-size: 9px;
   letter-spacing: 0.24em;
   color: rgba(18, 16, 20, 0.45);
 }
 
-#difficulty button {
+#difficulty button,
+#format button {
   padding: 8px 0;
   font-family: inherit;
   font-size: 9px;
@@ -702,12 +763,14 @@ canvas#game {
   transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
 }
 
-#difficulty button:hover {
+#difficulty button:hover,
+#format button:hover {
   border-color: var(--red);
   color: var(--red-deep);
 }
 
-#difficulty button.selected {
+#difficulty button.selected,
+#format button.selected {
   color: #fff;
   background: var(--red);
   border-color: var(--red);

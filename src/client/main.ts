@@ -23,6 +23,10 @@ const BASE_FOV = 78;
 const SPRINT_FOV = 3;
 const SLIDE_FOV = 9;
 const TOKEN_KEY = 'neon.token';
+/** Practice restarts a lost round in about the time the burial takes. */
+const PRACTICE_INTERMISSION = 3.4;
+/** How long the camera stays on your own body before spectating takes over. */
+const BURIAL_HOLD_MS = 3000;
 
 const canvas = document.getElementById('game') as HTMLCanvasElement | null;
 if (!canvas) throw new Error('Game canvas is missing');
@@ -44,6 +48,9 @@ const quickMatchButton = document.getElementById('quick-match') as HTMLButtonEle
 const practiceButton = document.getElementById('practice') as HTMLButtonElement | null;
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('#difficulty button[data-difficulty]'),
+);
+const formatButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>('#format button[data-format]'),
 );
 const callsignInput = document.getElementById('callsign') as HTMLInputElement | null;
 const hostOnlineButton = document.getElementById('host-online') as HTMLButtonElement | null;
@@ -69,12 +76,25 @@ let recoil = 0;
 let fov = BASE_FOV;
 let wasGrounded = true;
 let botDifficulty: BotDifficulty = 'medium';
+let practiceFormat: '1v1' | '2v2' = '2v2';
+/** Corpse we are holding the camera on, and when the burial beat ends. */
+let bodyCamId: string | null = null;
+let bodyCamUntil = 0;
 
 /** Difficulty is chosen in the lobby and applied to every bot of the next match. */
 function setDifficulty(next: BotDifficulty): void {
   botDifficulty = next;
   for (const button of difficultyButtons) {
     const on = button.dataset.difficulty === next;
+    button.classList.toggle('selected', on);
+    button.setAttribute('aria-pressed', String(on));
+  }
+}
+
+function setFormat(next: '1v1' | '2v2'): void {
+  practiceFormat = next;
+  for (const button of formatButtons) {
+    const on = button.dataset.format === next;
     button.classList.toggle('selected', on);
     button.setAttribute('aria-pressed', String(on));
   }
@@ -117,7 +137,7 @@ function applyScreen(): void {
 
   if (!panelTag) return;
   if (input.isLocked) {
-    panelTag.textContent = transport?.mode === 'duel' ? 'ONLINE DUEL' : '2V2 SKIRMISH';
+    panelTag.textContent = transport?.mode === 'duel' ? 'ONLINE DUEL' : 'PRACTICE MATCH';
   } else if (lobbyState === 'searching') {
     panelTag.textContent = 'SEARCHING FOR OPPONENT';
   } else if (lobbyState === 'ready') {
@@ -198,6 +218,37 @@ function placeCamera(local: PlayerState): void {
   if (self) self.root.visible = camDistance > 1.15;
 }
 
+/**
+ * Death cam. It holds on the body for the whole burial beat - that is the shot
+ * the grave animation plays in - and only then does the frame hand over to a
+ * teammate. With nobody left it keeps the grave in frame until the reset.
+ */
+function burialCamera(body: PlayerState, nowMs: number): void {
+  const t = nowMs / 1000;
+  const angle = body.yaw + Math.PI * 0.7 + Math.sin(t * 0.35) * 0.12;
+  const radius = 2.5;
+  view.camera.position.set(
+    body.pos.x + Math.sin(angle) * radius,
+    body.pos.y + 2.05,
+    body.pos.z + Math.cos(angle) * radius,
+  );
+  view.camera.lookAt(body.pos.x, body.pos.y + 0.45, body.pos.z);
+  const own = characterViews.get(body.id);
+  if (own) own.root.visible = true;
+}
+
+/** Spectator camera: a wider third-person orbit around the teammate. */
+function spectateCamera(target: PlayerState): void {
+  const angle = target.yaw + Math.sin(performance.now() / 1600) * 0.18;
+  const radius = 3.4;
+  view.camera.position.set(
+    target.pos.x + Math.sin(angle) * radius,
+    target.pos.y + 2.5,
+    target.pos.z + Math.cos(angle) * radius,
+  );
+  view.camera.lookAt(target.pos.x, target.pos.y + 1.15, target.pos.z);
+}
+
 function seedAim(): void {
   if (!transport) return;
   const me = transport.getPlayer(transport.localId);
@@ -221,6 +272,8 @@ function activate(next: Transport): void {
   shake = 0;
   recoil = 0;
   fov = BASE_FOV;
+  bodyCamId = null;
+  bodyCamUntil = 0;
 }
 
 function hideResult(): void {
@@ -228,7 +281,7 @@ function hideResult(): void {
   show(resultScreen, false);
 }
 
-function showResult(result: { winner: number; score: [number, number] }): void {
+function showResult(result: { winner: number; rounds: [number, number] }): void {
   const active = transport;
   const me = active ? active.getPlayer(active.localId) : undefined;
   const myTeam = me?.team ?? 0;
@@ -237,7 +290,7 @@ function showResult(result: { winner: number; score: [number, number] }): void {
   if (resultTitle) {
     resultTitle.textContent = result.winner === -1 ? 'DRAW' : result.winner === myTeam ? 'VICTORY' : 'DEFEAT';
   }
-  if (resultScore) resultScore.textContent = `${result.score[0]} — ${result.score[1]}`;
+  if (resultScore) resultScore.textContent = `${result.rounds[0]} — ${result.rounds[1]} ROUNDS`;
   show(resultScreen, true);
   applyScreen();
 }
@@ -261,15 +314,24 @@ function startPractice(): void {
     id: 'local',
     name: 'YOU',
     team: 0,
-    bots: [
-      { id: 'bot-vex', name: 'VEX', team: 0 },
-      { id: 'bot-null7', name: 'NULL-7', team: 1 },
-      { id: 'bot-kiln', name: 'KILN', team: 1 },
-    ],
+    // 1v1 is the learning format: one opponent, no teammate to wait on, and a
+    // lost round is back in about three seconds instead of the full intermission.
+    bots:
+      practiceFormat === '1v1'
+        ? [{ id: 'bot-kiln', name: 'KILN', team: 1 }]
+        : [
+            { id: 'bot-vex', name: 'VEX', team: 0 },
+            { id: 'bot-null7', name: 'NULL-7', team: 1 },
+            { id: 'bot-kiln', name: 'KILN', team: 1 },
+          ],
     difficulty: botDifficulty,
+    intermissionSeconds: PRACTICE_INTERMISSION,
+    onOver: (result) => showResult(result),
   });
   activate(next);
-  if (modeLabel) modeLabel.textContent = `2V2 SKIRMISH · ${botDifficulty.toUpperCase()}`;
+  if (modeLabel) {
+    modeLabel.textContent = `${practiceFormat.toUpperCase()} PRACTICE · ${botDifficulty.toUpperCase()}`;
+  }
   setNet('LOCAL SIM');
   seedAim();
   audio.ensure();
@@ -531,6 +593,14 @@ for (const button of difficultyButtons) {
   });
 }
 
+for (const button of formatButtons) {
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const value = button.dataset.format;
+    if (value === '1v1' || value === '2v2') setFormat(value);
+  });
+}
+
 resultButton?.addEventListener('click', (event) => {
   event.stopPropagation();
   leaveToLobby();
@@ -589,6 +659,17 @@ function handleEvents(events: SimEvent[]): void {
     } else if (event.type === 'respawn' && event.playerId === active.localId) {
       audio.respawn();
       shake = Math.min(1, shake + 0.18);
+    } else if (event.type === 'roundEnd') {
+      const team = active.getPlayer(active.localId)?.team ?? 0;
+      const title =
+        event.winner === -1 ? 'ROUND REPLAY' : event.winner === team ? 'ROUND WON' : 'ROUND LOST';
+      hud.banner(title, `${event.roundWins[0]} — ${event.roundWins[1]}`, 2600);
+    } else if (event.type === 'roundStart') {
+      // The reset is authoritative: drop any hold so the next death starts its
+      // own burial timer instead of inheriting the last round's.
+      bodyCamId = null;
+      bodyCamUntil = 0;
+      hud.banner(`ROUND ${event.round}`, '', 1500);
     }
   }
 }
@@ -610,41 +691,76 @@ function frame(nowMs: number): void {
   const local = active ? (states.find((p) => p.id === active.localId) ?? null) : null;
 
   syncViews(states, dt);
-  if (active && local) {
-    placeCamera(local);
 
-    // Speed / slide FOV, a little lateral roll and landing dip: all visual.
-    const speed = Math.hypot(local.vel.x, local.vel.z);
-    const sprintBlend = clamp((speed - 6.2) / 3.4, 0, 1);
-    const targetFov = BASE_FOV + (local.sliding ? SLIDE_FOV : sprintBlend * SPRINT_FOV);
-    fov += (targetFov - fov) * Math.min(1, dt * 5);
-    if (Math.abs(fov - view.camera.fov) > 0.01) {
-      view.camera.fov = fov;
+  if (active) {
+    const latest = active.latest();
+    hud.setRound(latest.round, latest.roundWins, latest.phase, latest.phaseEndsAt - latest.time);
+  }
+
+  if (active && local) {
+    let status: string | null = null;
+    let cinematic = false;
+
+    if (local.alive) {
+      bodyCamId = null;
+      bodyCamUntil = 0;
+      placeCamera(local);
+    } else {
+      if (bodyCamId !== local.id) {
+        bodyCamId = local.id;
+        bodyCamUntil = nowMs + BURIAL_HOLD_MS;
+      }
+      const mate = states.find((p) => p.alive && p.team === local.team && p.id !== local.id);
+      if (nowMs < bodyCamUntil || !mate) {
+        burialCamera(local, nowMs);
+        status =
+          nowMs < bodyCamUntil
+            ? `BURIED · ${Math.max(1, Math.ceil((bodyCamUntil - nowMs) / 1000))}`
+            : 'ELIMINATED';
+        cinematic = true;
+      } else {
+        spectateCamera(mate);
+        status = `SPECTATING · ${mate.name}`;
+        cinematic = true;
+      }
+    }
+
+    if (!cinematic) {
+      // Speed / slide FOV, a little lateral roll and landing dip: all visual.
+      const speed = Math.hypot(local.vel.x, local.vel.z);
+      const sprintBlend = clamp((speed - 6.2) / 3.4, 0, 1);
+      const targetFov = BASE_FOV + (local.sliding ? SLIDE_FOV : sprintBlend * SPRINT_FOV);
+      fov += (targetFov - fov) * Math.min(1, dt * 5);
+      if (Math.abs(fov - view.camera.fov) > 0.01) {
+        view.camera.fov = fov;
+        view.camera.updateProjectionMatrix();
+      }
+
+      if (local.onGround && !wasGrounded) shake = Math.min(1, shake + 0.14);
+      wasGrounded = local.onGround;
+
+      const right = rightFromYaw(local.yaw);
+      const lateral = local.vel.x * right.x + local.vel.z * right.z;
+      const roll = clamp(-lateral * 0.006, -0.035, 0.035);
+      const t = nowMs / 1000;
+      view.camera.rotation.z = roll + Math.sin(t * 31) * shake * 0.018;
+      view.camera.rotation.x += recoil + Math.sin(t * 53) * shake * 0.012;
+      view.camera.rotation.y += Math.sin(t * 47 + 1.3) * shake * 0.012;
+      view.camera.position.x += Math.sin(t * 61) * shake * 0.035;
+      view.camera.position.y += Math.sin(t * 44 + 0.8) * shake * 0.03;
+    } else if (Math.abs(view.camera.fov - BASE_FOV) > 0.01) {
+      fov = BASE_FOV;
+      view.camera.fov = BASE_FOV;
       view.camera.updateProjectionMatrix();
     }
 
-    if (local.onGround && !wasGrounded) shake = Math.min(1, shake + 0.14);
-    wasGrounded = local.onGround;
-
-    const right = rightFromYaw(local.yaw);
-    const lateral = local.vel.x * right.x + local.vel.z * right.z;
-    const roll = clamp(-lateral * 0.006, -0.035, 0.035);
-    const t = nowMs / 1000;
-    view.camera.rotation.z = roll + Math.sin(t * 31) * shake * 0.018;
-    view.camera.rotation.x += recoil + Math.sin(t * 53) * shake * 0.012;
-    view.camera.rotation.y += Math.sin(t * 47 + 1.3) * shake * 0.012;
-    view.camera.position.x += Math.sin(t * 61) * shake * 0.035;
-    view.camera.position.y += Math.sin(t * 44 + 0.8) * shake * 0.03;
-
     hud.update(local, active.simTime);
-    hud.setRespawn(local.alive ? null : Math.max(0, local.respawnAt - active.simTime));
+    hud.setRespawn(local.alive ? null : status);
   }
 
   shake = Math.max(0, shake - dt * 2.4);
   recoil *= Math.exp(-dt * 9);
 
-  const score = active ? active.latest().score : [0, 0];
-  hud.setScore(score[0], score[1]);
   hud.tick(dt);
   effects.update(dt);
   view.renderer.render(view.scene, view.camera);

@@ -11,7 +11,6 @@ import { createSandboxArena } from '../src/shared/arena';
 import { aimAnglesAt, cameraPose, traceShot } from '../src/shared/combat';
 import {
   PROTOCOL_VERSION,
-  SCORE_LIMIT,
   TICK_HZ,
   nextSeq,
   type ClientMessage,
@@ -160,7 +159,7 @@ function me(client: TestClient): import('../src/shared/types').PlayerState | und
 
 // --- End-of-match rules, driven directly on a room (no wall-clock waiting) ---
 {
-  const room = new Room('limit', arena, 1, () => undefined);
+  const room = new Room('rounds', arena, 1, () => undefined);
   const messages: ServerMessage[] = [];
   const peer = (playerId: string, name: string) => ({
     playerId,
@@ -170,13 +169,41 @@ function me(client: TestClient): import('../src/shared/types').PlayerState | und
   room.join(peer('a', 'ALPHA'), 0);
   room.join(peer('b', 'BRAVO'), 1);
   room.start();
-  room.match.score = [SCORE_LIMIT, 2];
+
+  const wipe = (team: number): void => {
+    for (const p of room.match.players) {
+      if (p.team !== team) continue;
+      p.alive = false;
+      p.health = 0;
+    }
+  };
+
+  wipe(1);
+  room.tick(0.1);
+  check(
+    'one round does not end the duel',
+    !room.isEnded && room.match.phase === 'intermission' && room.match.roundWins[0] === 1,
+    room.isEnded
+      ? 'room closed after one round'
+      : `rounds ${room.match.roundWins.join('-')}, phase ${room.match.phase}`,
+  );
+
+  // Skip the intermission, then take the second round.
+  room.match.phaseEndsAt = room.match.now;
+  room.tick(0.1);
+  wipe(1);
   room.tick(0.1);
   const over = messages.find((message) => message.t === 'over');
   check(
-    'score limit ends the duel with a winner',
-    room.isEnded && over?.t === 'over' && over.winner === 0 && over.reason === 'score',
-    over?.t === 'over' ? `winner ${over.winner}, ${over.score.join('-')}, ${over.reason}` : 'no result sent',
+    'two rounds end the duel with a winner',
+    room.isEnded &&
+      over?.t === 'over' &&
+      over.winner === 0 &&
+      over.reason === 'rounds' &&
+      over.rounds[0] === 2,
+    over?.t === 'over'
+      ? `winner ${over.winner}, ${over.rounds.join('-')} rounds, ${over.reason}`
+      : 'no result sent',
   );
 }
 

@@ -5,13 +5,16 @@ import type { InputFrame, SimEvent, Snapshot } from './types';
  * simulation itself lives in src/shared and is imported by both sides, so this
  * file only carries what crosses the socket: intent in, state and events out.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** Simulation is fixed at 30 Hz; renders run as fast as the display allows. */
 export const TICK_HZ = 30;
 export const SNAPSHOT_HZ = 20;
 
-export const SCORE_LIMIT = 15;
+/** Best-of-three: the first team to take two rounds takes the match. */
+export const ROUNDS_TO_WIN = 2;
+/** Seconds between rounds, long enough for the burial and a look at the score. */
+export const INTERMISSION_SECONDS = 6;
 export const RECONNECT_GRACE_MS = 20_000;
 export const MAX_NAME_LENGTH = 12;
 
@@ -37,8 +40,8 @@ export type ServerMessage =
   | {
       t: 'over';
       winner: number;
-      score: [number, number];
-      reason: 'score' | 'disconnect';
+      rounds: [number, number];
+      reason: 'rounds' | 'disconnect';
     }
   | { t: 'error'; message: string };
 

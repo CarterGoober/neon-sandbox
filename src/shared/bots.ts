@@ -54,6 +54,8 @@ interface SkillProfile {
   turnRate: number;
   /** Share of the travel lead a good player applies. */
   lead: number;
+  /** Seconds the crosshair must already be on target before the trigger clears. */
+  settle: number;
   burst: [number, number];
   rest: [number, number];
   aggression: [number, number];
@@ -72,26 +74,28 @@ interface SkillProfile {
 /** `hard` is the brain exactly as it was tuned; the others relax it. */
 const SKILL: Record<BotDifficulty, SkillProfile> = {
   easy: {
-    reaction: [0.75, 1.15],
-    aimError: [3.2, 4.6],
-    turnRate: 3.0,
-    lead: 0.15,
-    burst: [0.25, 0.5],
-    rest: [0.6, 1.2],
-    aggression: [0.25, 0.5],
-    jumpChance: 0.08,
-    jumpCooldown: 4.8,
-    slideChance: 0.1,
-    bladeRange: 2.4,
-    shotgunRange: 4.0,
-    healHealth: 30,
-    switchHold: 1.3,
+    reaction: [0.85, 1.25],
+    aimError: [7.0, 9.3],
+    turnRate: 2.2,
+    lead: 0,
+    settle: 0.12,
+    burst: [0.2, 0.35],
+    rest: [0.5, 0.9],
+    aggression: [0.2, 0.45],
+    jumpChance: 0.05,
+    jumpCooldown: 5,
+    slideChance: 0.05,
+    bladeRange: 2.2,
+    shotgunRange: 3.5,
+    healHealth: 25,
+    switchHold: 1.4,
   },
   medium: {
     reaction: [0.45, 0.75],
     aimError: [1.7, 2.5],
     turnRate: 4.8,
     lead: 0.5,
+    settle: 0.2,
     burst: [0.4, 0.75],
     rest: [0.45, 0.8],
     aggression: [0.35, 0.7],
@@ -108,6 +112,7 @@ const SKILL: Record<BotDifficulty, SkillProfile> = {
     aimError: [0.65, 1.2],
     turnRate: 7.4,
     lead: 1,
+    settle: 0.06,
     burst: [0.55, 1.05],
     rest: [0.2, 0.45],
     aggression: [0.45, 0.95],
@@ -150,6 +155,7 @@ export class BotBrain {
   private burstEnd = 0;
   private restEnd = 0;
   private nextAimRefresh = 0;
+  private alignedSince = -1;
   private aimErrorYaw = 0;
   private aimErrorPitch = 0;
 
@@ -390,7 +396,20 @@ export class BotBrain {
     const reacted = this.acquireAt >= 0 && now - this.acquireAt > this.reaction;
     // Tight at range (a degree there is a body width of miss), loose up close.
     const tolerance = clamp(0.24 - dist * 0.0025, 0.09, 0.24);
-    const aligned = Math.abs(angleDelta(yaw, want.yaw)) < (choice.kind === 'melee' ? 0.3 : tolerance);
+    // Settle on the aim the bot is actually holding, not the perfect aim: the
+    // miss comes from the error itself, so fire cadence does not secretly track
+    // accuracy (which made a shaky bot only shoot on its lucky frames).
+    const aligned = Math.abs(angleDelta(yaw, want.yaw + this.aimErrorYaw)) < (choice.kind === 'melee' ? 0.3 : tolerance);
+
+    // A weaker bot has to hold its aim before it is allowed to shoot, which is
+    // what a beginner notices: not a turret that misses, but one that is slow
+    // to settle and only gets a burst off once it has.
+    if (aligned) {
+      if (this.alignedSince < 0) this.alignedSince = now;
+    } else {
+      this.alignedSince = -1;
+    }
+    const settled = this.alignedSince >= 0 && now - this.alignedSince >= this.skill.settle;
 
     let fire = false;
     if (choice.heal) {
@@ -402,7 +421,7 @@ export class BotBrain {
     } else if (choice.kind === 'melee') {
       fire = visible && dist <= 3.0 && aligned && reacted;
     } else {
-      fire = visible && reacted && aligned && now < this.burstEnd;
+      fire = visible && reacted && settled && aligned && now < this.burstEnd;
     }
 
     // --- edges: jump, slide, reload ---------------------------------------
