@@ -208,7 +208,8 @@ so a duel is never cut off mid-match.
 1. Install `flyctl` and sign in: `fly auth signup` (choose the Free plan).
 2. Change `app` in `fly.toml` (and `primary_region`, if you like) to your own
    name; the `Dockerfile`, `.dockerignore` and `fly.toml` below are already in
-   the repository, so `fly launch` is not needed.
+   the repository, so `fly launch` is not needed. Create the app once with
+   `fly apps create <name>`.
 3. `fly deploy`, then `fly open` — the game is at `https://<app>.fly.dev`.
 
 The server runs TypeScript directly through `tsx`, which is a dev dependency, so
