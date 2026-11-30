@@ -137,6 +137,11 @@ scripts/               headless measurement, simulation and network checks
   to the player who stayed.
 - **Match end.** First to 15 eliminations wins; both clients get the final score
   and a result screen. Leaving the queue is supported; the room cleans itself up.
+- **Public-facing behaviour.** `GET /health` reports rooms, sessions and queued
+  players; per-address caps bound sockets and queue slots (only trusting
+  `X-Forwarded-For` when `TRUST_PROXY` is set); a peer that stops answering pings
+  is dropped; and `SIGTERM` refuses new play, closes clients with a going-away
+  frame and exits cleanly. `npm run net-smoke` checks every one of those.
 
 ## Measured results
 
@@ -168,16 +173,143 @@ PASS  a client that stops sending input stops moving and firing
                                                  walked 2.9 m, then 0.00 m and 0 shots
 ```
 
-`npm run net-smoke` — 17/17 checks pass against the real server with two
-WebSocket clients: pairing, opposite teams, snapshots, authoritative movement,
-forged damage ignored, nonsense input clamped, malformed messages survived,
-server-computed hits, disconnect announced, reconnect resumed with the same
-player and score, room still ticking, client sequences rebased above the server
-ack, score limit ending the duel with a winner, and an expired grace forfeiting
-to the player who stayed.
+`npm run net-smoke` — 33/33 checks pass against the real server. Seventeen cover
+the duel with two genuine WebSocket clients: pairing, opposite teams, snapshots,
+authoritative movement, forged damage ignored, nonsense input clamped, malformed
+messages survived, server-computed hits, disconnect announced, reconnect resumed
+with the same player and score, room still ticking, client sequences rebased above
+the server ack, score limit ending the duel with a winner, and an expired grace
+forfeiting to the player who stayed. Sixteen cover the public-facing surface:
+`/health` JSON, its `no-store` header and live connection count; the SPA fallback
+and asset content types; five path-traversal attempts that never escape `dist/`;
+per-address connection and queue caps that reject a surplus socket with `1008`
+while another address still gets in; a spoofed `X-Forwarded-For` that cannot lift
+the cap when `TRUST_PROXY` is off; a peer that never answers a ping being dropped
+while one that does stays connected; and a spawned server that answers `/health`,
+sends a going-away close on `SIGTERM` and exits 0.
 
 `npm run typecheck` is clean under `strict` with `noUnusedLocals`, and
 `npm run build` produces `dist/` (`524 kB` JS, `10.5 kB` CSS before gzip).
+
+## Deploying
+
+One Node process serves the built client, the `/ws` socket and `/health`, so any
+host that can keep `npm run server` running behind TLS works. **Nothing is hosted
+yet**: the steps below come from each provider's documentation and have not been
+run against a live account.
+
+### Fly.io — free plan, always on
+
+Fly's free plan (a personal organisation, since November 2026) includes $5 of
+usage a month and up to three Machines. One `shared-cpu-1x` Machine with 256 MB
+runs continuously for $2.19/month, which fits inside that — and it never sleeps,
+so a duel is never cut off mid-match.
+
+1. Install `flyctl` and sign in: `fly auth signup` (choose the Free plan).
+2. In the repository root: `fly launch --no-deploy --name neon-sandbox-<you>`.
+   It detects Node and writes a `fly.toml` and a `Dockerfile`.
+3. Replace both with the versions below, and add the `.dockerignore`.
+4. `fly deploy`, then `fly open` — the game is at `https://<app>.fly.dev`.
+
+The server runs TypeScript directly through `tsx`, which is a dev dependency, so
+the runtime stage installs it too with a plain `npm ci`.
+
+```dockerfile
+FROM node:20-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+
+FROM node:20-slim
+WORKDIR /app
+ENV NODE_ENV=production
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY --from=build /app/dist ./dist
+COPY server ./server
+COPY src ./src
+COPY tsconfig.json ./
+EXPOSE 8080
+CMD ["npm", "run", "server"]
+```
+
+```gitignore
+node_modules
+dist
+.git
+```
+
+```toml
+app = "neon-sandbox-yourname"
+primary_region = "iad"
+
+[env]
+  PORT = "8080"
+  TRUST_PROXY = "1"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "15s"
+    timeout = "2s"
+    grace_period = "5s"
+    method = "GET"
+    path = "/health"
+```
+
+`auto_stop_machines = "off"` is deliberate: rooms live in memory, so a stopped
+Machine would end the duels it was hosting. `TRUST_PROXY = "1"` is what lets the
+per-address caps see real players instead of Fly's proxy.
+
+### Render — no Docker, but the free instance sleeps
+
+Render runs Node natively, so there is no Dockerfile to write:
+
+1. **New → Web Service**, pick this repository.
+2. Runtime **Node**; Build Command `npm ci && npm run build`; Start Command
+   `npm run server`.
+3. Health Check Path `/health`; set `TRUST_PROXY=1` and `NODE_VERSION=20`.
+
+The free instance has 512 MB and **spins down after 15 minutes without traffic**,
+WebSocket traffic included, then takes about a minute to wake. That is fine for a
+shared demo link and bad for a match you meant to finish; the Starter instance
+($7/month) stays up. Railway ($5/month minimum) and DigitalOcean App Platform
+($5/month) are the same shape if you prefer them.
+
+### Anywhere else
+
+On a VPS or any container host: `npm ci && npm run build && npm run server`, kept
+alive by systemd or the platform's restart policy, with `TRUST_PROXY=1` if a proxy
+terminates TLS in front of it. A 1 vCPU / 1 GB box is comfortably enough for one
+two-player room with bot practice alongside it.
+
+### Server settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8080` | Port to listen on, all interfaces |
+| `TRUST_PROXY` | off | Take the client address from `X-Forwarded-For`; set it behind a proxy, leave it off on a bare host |
+| `MAX_CONNECTIONS_PER_IP` | `8` | Live sockets allowed from one address |
+| `MAX_QUEUED_PER_IP` | `2` | Sessions one address may have waiting in the queue |
+| `MAX_QUEUE` | `100` | Queue length at which new players are turned away |
+| `HEARTBEAT_MS` | `15000` | Ping interval; a peer that misses one is dropped |
+| `SHUTDOWN_GRACE_MS` | `3000` | How long `SIGTERM` waits for close frames before forcing |
+
+`GET /health` (and `/healthz`) answers with JSON, never cached:
+
+```json
+{"status":"ok","uptimeSec":42,"protocol":2,"connections":2,"sessions":2,"rooms":1,"queued":0}
+```
+
+During a shutdown it returns `503` with `"status":"shutting_down"`, so a load
+balancer stops sending new players before the process goes away.
 
 ## Deliberately not here yet
 
@@ -185,7 +317,8 @@ to the player who stayed.
   persisted inventory and match history)
 - Unlocks, currency and the loadout screen (milestone 4)
 - Online 2v2 / 5v5 (the room is written for a fixed two-player duel)
-- Deployment and site integration (milestone 5)
+- A hosted instance: the deploy steps above are written but have not been run
+  against a live account (milestone 5)
 - Server-side anti-cheat beyond input validation (no movement history checks yet)
 
 ## Assets
