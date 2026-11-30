@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "measure": "tsx scripts/measure-movement.ts",
     "smoke": "tsx scripts/smoke-sim.ts",
+    "peer-smoke": "tsx scripts/peer-smoke.ts",
     "net-smoke": "tsx scripts/net-smoke.ts"
   },
   "dependencies": {

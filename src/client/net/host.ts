@@ -1,0 +1,162 @@
+import type { Arena } from '../../shared/arena';
+import { Match, TICK_RATE } from '../../shared/match';
+import { SCORE_LIMIT } from '../../shared/protocol';
+import type { InputFrame, PlayerState, SimEvent, Snapshot } from '../../shared/types';
+import { bracketSnapshots, interpolatePlayer } from './interpolation';
+import { sanitiseFrame, type Link } from './link';
+import type { Transport } from './transport';
+
+export interface HostOptions {
+  arena: Arena;
+  name: string;
+  opponent: string;
+  link: Link;
+  onOver?(result: { winner: number; score: [number, number] }): void;
+  onStatus?(text: string): void;
+}
+
+/** How often the authority ships a snapshot; the guest interpolates between. */
+const SEND_HZ = 15;
+
+/**
+ * Online duel, hosted by one of the two browsers.
+ *
+ * The host runs the same authoritative `Match` the Node server runs, applies
+ * the guest's input frames exactly as it applies its own, and streams snapshots
+ * back. Damage, kills, respawns and score exist only here, so the guest cannot
+ * invent a hit; the guest also cannot move faster than the shared physics
+ * allows, because the host is the one stepping it.
+ */
+export class HostTransport implements Transport {
+  readonly mode = 'duel' as const;
+  readonly localId = 'host';
+
+  private readonly match: Match;
+  private readonly link: Link;
+  private readonly options: HostOptions;
+  private accumulator = 0;
+  private snapshots: Snapshot[] = [];
+  private pendingEvents: SimEvent[] = [];
+  private guestInput: InputFrame | null = null;
+  private guestFresh = false;
+  private lastGuestSeq = 0;
+  private nextSendAt = 0;
+  private finished = false;
+
+  constructor(options: HostOptions) {
+    this.options = options;
+    this.link = options.link;
+    this.match = new Match(options.arena, 0x9e3779b9);
+    this.match.addPlayer({ id: this.localId, name: options.name, team: 0 });
+    this.match.addPlayer({ id: 'guest', name: options.opponent, team: 1 });
+    this.match.drainEvents();
+    this.snapshots.push(this.match.snapshot());
+
+    this.link.onMessage = (message) => {
+      if (message.t === 'hello' && typeof message.name === 'string') {
+        const guest = this.match.getPlayer('guest');
+        const name = message.name.trim().slice(0, 12);
+        if (guest && name) guest.name = name;
+        return;
+      }
+      if (message.t === 'input' && message.frame) {
+        this.guestInput = sanitiseFrame(message.frame);
+        this.guestFresh = true;
+        this.lastGuestSeq = Math.max(this.lastGuestSeq, this.guestInput.seq);
+        return;
+      }
+      if (message.t === 'bye') this.end('disconnect');
+    };
+    this.link.onClose = () => this.end('disconnect');
+    this.link.send({ t: 'start', opponent: options.name });
+    options.onStatus?.('OPPONENT CONNECTED');
+  }
+
+  get simTime(): number {
+    return this.match.now;
+  }
+
+  latest(): Snapshot {
+    return this.snapshots[this.snapshots.length - 1] ?? this.match.snapshot();
+  }
+
+  getPlayer(id: string): PlayerState | undefined {
+    return this.match.getPlayer(id);
+  }
+
+  eventLog(): SimEvent[] {
+    const out = this.pendingEvents;
+    this.pendingEvents = [];
+    return out;
+  }
+
+  renderStates(delay = 0.07): PlayerState[] {
+    const latest = this.latest();
+    const bracket = bracketSnapshots(this.snapshots, latest.time - delay);
+    if (!bracket) return latest.players;
+    const { older, newer, t } = bracket;
+    return latest.players.map((current) => {
+      if (current.id === this.localId) return current;
+      const a = older.players.find((p) => p.id === current.id);
+      const b = newer.players.find((p) => p.id === current.id);
+      if (!a || !b) return current;
+      return interpolatePlayer(a, b, t);
+    });
+  }
+
+  advance(seconds: number, provideInput: () => InputFrame): void {
+    if (this.finished) return;
+    const step = 1 / TICK_RATE;
+    this.accumulator = Math.min(this.accumulator + seconds, 0.25);
+    let ticks = 0;
+    while (this.accumulator >= step && ticks < 6) {
+      this.accumulator -= step;
+      this.match.setInput(this.localId, provideInput());
+      // One input message per guest frame: re-applying a stale frame every tick
+      // would refresh its timestamp and let a dead connection keep walking.
+      if (this.guestInput && this.guestFresh) {
+        this.match.setInput('guest', this.guestInput);
+        this.guestFresh = false;
+      }
+      this.match.tick(step);
+      this.snapshots.push(this.match.snapshot());
+      this.pendingEvents.push(...this.match.drainEvents());
+      ticks++;
+    }
+    while (this.snapshots.length > 32) this.snapshots.shift();
+
+    if (this.match.now >= this.nextSendAt) {
+      this.nextSendAt = this.match.now + 1 / SEND_HZ;
+      const events = this.pendingEvents;
+      this.pendingEvents = [];
+      this.link.send({
+        t: 'snapshot',
+        snapshot: this.snapshots[this.snapshots.length - 1] ?? this.match.snapshot(),
+        ack: this.lastGuestSeq,
+        events,
+      });
+    }
+
+    if (this.match.score[0] >= SCORE_LIMIT || this.match.score[1] >= SCORE_LIMIT) this.end('score');
+  }
+
+  releaseInput(): void {
+    // Pausing only stops this tab's loop; the match itself keeps its clock.
+  }
+
+  dispose(): void {
+    if (this.finished) return;
+    this.finished = true;
+    this.link.send({ t: 'bye' });
+    this.link.close();
+  }
+
+  private end(reason: 'score' | 'disconnect'): void {
+    if (this.finished) return;
+    this.finished = true;
+    const [red, cyan] = this.match.score;
+    const winner = red === cyan ? -1 : red > cyan ? 0 : 1;
+    this.link.send({ t: 'over', winner, score: [red, cyan], reason });
+    this.options.onOver?.({ winner, score: [red, cyan] });
+  }
+}

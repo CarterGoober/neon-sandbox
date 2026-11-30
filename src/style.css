@@ -690,6 +690,53 @@ canvas#game {
   transition: transform 100ms ease, box-shadow 120ms ease;
 }
 
+#peer-box {
+  margin-top: 12px;
+  padding: 10px;
+  background: rgba(14, 12, 16, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 3px;
+}
+
+#peer-hint {
+  margin: 0 0 8px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.63);
+}
+
+#peer-code {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 52px;
+  padding: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+  line-height: 1.35;
+  color: var(--cyan);
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 3px;
+}
+
+#peer-next {
+  margin-top: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: #08080a;
+  background: var(--cyan);
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+#peer-next:hover {
+  filter: brightness(1.08);
+}
+
 #quick-match:hover {
   transform: translateY(-1px);
   box-shadow: 0 0 34px rgba(255, 47, 77, 0.6);

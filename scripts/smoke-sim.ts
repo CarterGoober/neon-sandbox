@@ -312,6 +312,203 @@ function input(partial: Partial<InputFrame>): InputFrame {
   );
 }
 
+// --- Scenario F: the bots actually play, and only with what they can see ---
+{
+  const flat: Arena = {
+    ...createSandboxArena(),
+    solids: [{ min: { x: -80, y: -2, z: -80 }, max: { x: 80, y: 0, z: 80 } }],
+  };
+
+  // A strafing target keeps its health topped up so the bout lasts long enough
+  // to measure aim instead of ending in the first three hits.
+  const arena = flat;
+  const match = new Match(arena, 77);
+  const bot = match.addPlayer({ id: 'bot', name: 'BOT', team: 1, isBot: true });
+  const dummy = match.addPlayer({ id: 'dummy', name: 'DUMMY', team: 0 });
+  bot.pos = { x: 0, y: 0, z: 0 };
+  bot.vel = { x: 0, y: 0, z: 0 };
+  dummy.pos = { x: 0, y: 0, z: 12 };
+  dummy.vel = { x: 0, y: 0, z: 0 };
+  match.drainEvents();
+
+  let strafeHits = 0;
+  for (let i = 0; i < 30 * 10; i++) {
+    const phase = Math.floor(i / 12) % 2 === 0 ? 1 : -1;
+    match.setInput('dummy', input({ right: phase, yaw: Math.PI, sprint: true }));
+    match.tick(DT);
+    dummy.health = 5000;
+    for (const event of match.drainEvents()) {
+      if (event.type === 'hit' && event.playerId === 'bot') strafeHits++;
+    }
+  }
+  check(
+    'bot leads a sprinting, strafing target',
+    strafeHits >= 2,
+    `${strafeHits} hits in 10s against a target moving at 8.4 m/s`,
+  );
+
+  // Emptying the magazine has to lead to a reload rather than a bot that just
+  // stops shooting.
+  // A rifle-only loadout keeps the bot on one magazine, so the check measures
+  // reload management rather than weapon switching.
+  const match2 = new Match(arena, 91);
+  const bot2 = match2.addPlayer({
+    id: 'bot',
+    name: 'BOT',
+    team: 1,
+    isBot: true,
+    loadout: ['rifle', 'rifle', 'rifle', 'rifle'],
+  });
+  const sink = match2.addPlayer({ id: 'sink', name: 'SINK', team: 0 });
+  bot2.pos = { x: 0, y: 0, z: 0 };
+  bot2.vel = { x: 0, y: 0, z: 0 };
+  sink.pos = { x: 0, y: 0, z: 10 };
+  sink.vel = { x: 0, y: 0, z: 0 };
+  match2.drainEvents();
+  let reloads = 0;
+  let botShots = 0;
+  for (let i = 0; i < 30 * 8; i++) {
+    match2.setInput('sink', input({ yaw: Math.PI }));
+    match2.tick(DT);
+    sink.health = 5000;
+    for (const event of match2.drainEvents()) {
+      if (event.type === 'reload' && event.playerId === 'bot') reloads++;
+      if (event.type === 'shot' && event.playerId === 'bot') botShots++;
+    }
+  }
+  check(
+    'bot empties a magazine and reloads',
+    botShots > 20 && reloads >= 1,
+    `${botShots} shots, ${reloads} reloads in 8s`,
+  );
+
+  // Point blank: the blade should come out instead of holding the rifle.
+  const match3 = new Match(arena, 13);
+  const bot3 = match3.addPlayer({ id: 'bot', name: 'BOT', team: 1, isBot: true });
+  const close = match3.addPlayer({ id: 'close', name: 'CLOSE', team: 0 });
+  bot3.pos = { x: 0, y: 0, z: 0 };
+  bot3.vel = { x: 0, y: 0, z: 0 };
+  close.pos = { x: 0, y: 0, z: 2.4 };
+  close.vel = { x: 0, y: 0, z: 0 };
+  match3.drainEvents();
+  let bladeSwings = 0;
+  for (let i = 0; i < 30 * 3; i++) {
+    match3.setInput('close', input({ yaw: 0 }));
+    match3.tick(DT);
+    close.health = 5000;
+    for (const event of match3.drainEvents()) {
+      if (event.type === 'shot' && event.playerId === 'bot' && event.weaponId === 'blade') bladeSwings++;
+    }
+  }
+  check('bot draws the blade at point blank', bladeSwings >= 1, `${bladeSwings} blade swings inside 2.4 m`);
+
+  // A long chase is where the slide earns its place: the bot must use the same
+  // sprint-speed gate a player does, not a private shortcut.
+  const match4 = new Match(arena, 5);
+  const bot4 = match4.addPlayer({ id: 'bot', name: 'BOT', team: 1, isBot: true });
+  const far = match4.addPlayer({ id: 'far', name: 'FAR', team: 0 });
+  bot4.pos = { x: 0, y: 0, z: 0 };
+  bot4.vel = { x: 0, y: 0, z: 0 };
+  far.pos = { x: 0, y: 0, z: 27 };
+  far.vel = { x: 0, y: 0, z: 0 };
+  match4.drainEvents();
+  let botSlides = 0;
+  for (let i = 0; i < 30 * 6; i++) {
+    match4.setInput('far', input({ yaw: Math.PI }));
+    match4.tick(DT);
+    far.health = 5000;
+    for (const event of match4.drainEvents()) {
+      if (event.type === 'slide' && event.playerId === 'bot') botSlides++;
+    }
+  }
+  check('bot slides to close a long gap', botSlides >= 1, `${botSlides} slides while chasing from 27 m`);
+
+  // Hurt and out of the fight: the patch kit should come out.
+  const match5 = new Match(arena, 21);
+  const bot5 = match5.addPlayer({ id: 'bot', name: 'BOT', team: 1, isBot: true });
+  const other = match5.addPlayer({ id: 'other', name: 'OTHER', team: 0 });
+  bot5.pos = { x: 0, y: 0, z: 0 };
+  bot5.vel = { x: 0, y: 0, z: 0 };
+  other.pos = { x: 0, y: 0, z: 30 };
+  other.vel = { x: 0, y: 0, z: 0 };
+  match5.drainEvents();
+  let heals = 0;
+  for (let i = 0; i < 30 * 3; i++) {
+    match5.setInput('other', input({ yaw: Math.PI }));
+    match5.tick(DT);
+    bot5.health = 40;
+    for (const event of match5.drainEvents()) {
+      if (event.type === 'heal' && event.playerId === 'bot') heals++;
+    }
+  }
+  check('bot patches up when hurt and out of the fight', heals >= 1, `${heals} heals at 40 HP`);
+
+  // Cover is cover: with a full-width wall between them the bot cannot see the
+  // target, so it must not fire a single round.
+  const walled: Arena = {
+    ...flat,
+    solids: [...flat.solids, { min: { x: -40, y: 0, z: 4.5 }, max: { x: 40, y: 6, z: 5.5 } }],
+  };
+  const match6 = new Match(walled, 33);
+  const bot6 = match6.addPlayer({ id: 'bot', name: 'BOT', team: 1, isBot: true });
+  const hidden = match6.addPlayer({ id: 'hidden', name: 'HIDDEN', team: 0 });
+  bot6.pos = { x: 0, y: 0, z: 0 };
+  bot6.vel = { x: 0, y: 0, z: 0 };
+  hidden.pos = { x: 0, y: 0, z: 10 };
+  hidden.vel = { x: 0, y: 0, z: 0 };
+  match6.drainEvents();
+  let blindShots = 0;
+  for (let i = 0; i < 30 * 1.2; i++) {
+    match6.setInput('hidden', input({ yaw: Math.PI }));
+    match6.tick(DT);
+    hidden.health = 5000;
+    for (const event of match6.drainEvents()) {
+      if (event.type === 'shot' && event.playerId === 'bot') blindShots++;
+    }
+  }
+  // Positive control: same bot, same distance, wall behind the target instead
+  // of between them. Both are reset so the control measures visibility only.
+  bot6.pos = { x: 0, y: 0, z: 0 };
+  bot6.vel = { x: 0, y: 0, z: 0 };
+  hidden.pos = { x: 0, y: 0, z: 2 };
+  hidden.vel = { x: 0, y: 0, z: 0 };
+  let openShots = 0;
+  for (let i = 0; i < 30 * 2; i++) {
+    match6.setInput('hidden', input({ yaw: Math.PI }));
+    match6.tick(DT);
+    hidden.health = 5000;
+    for (const event of match6.drainEvents()) {
+      if (event.type === 'shot' && event.playerId === 'bot') openShots++;
+    }
+  }
+  check(
+    'bot never fires through cover, and does fire when clear',
+    blindShots === 0 && openShots > 0,
+    `${blindShots} shots at a walled target, ${openShots} once it was visible`,
+  );
+
+  // Two bots in the real arena have to actually fight, not orbit forever.
+  const duelArena = createSandboxArena();
+  const duel = new Match(duelArena, 404);
+  const red = duel.addPlayer({ id: 'red', name: 'RED', team: 0, isBot: true });
+  const cyan = duel.addPlayer({ id: 'cyan', name: 'CYAN', team: 1, isBot: true });
+  const redStart = { x: red.pos.x, z: red.pos.z };
+  const cyanStart = { x: cyan.pos.x, z: cyan.pos.z };
+  let botKills = 0;
+  duel.drainEvents();
+  for (let i = 0; i < 30 * 40; i++) {
+    duel.tick(DT);
+    for (const event of duel.drainEvents()) if (event.type === 'kill') botKills++;
+  }
+  const redMoved = Math.hypot(red.pos.x - redStart.x, red.pos.z - redStart.z);
+  const cyanMoved = Math.hypot(cyan.pos.x - cyanStart.x, cyan.pos.z - cyanStart.z);
+  check(
+    'two bots duel to a score',
+    botKills >= 2 && redMoved > 2 && cyanMoved > 2,
+    `${botKills} kills in 40s, ${duel.score[0]}-${duel.score[1]} (moved ${redMoved.toFixed(1)} / ${cyanMoved.toFixed(1)} m)`,
+  );
+}
+
 let failed = 0;
 console.log('Neon Sandbox - simulation smoke checks (30 Hz, headless)\n');
 console.log('------------------------------------------------------------------');

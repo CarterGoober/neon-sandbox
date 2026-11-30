@@ -1,7 +1,9 @@
 import type { Arena } from './arena';
 import type { InputFrame, PlayerState, Vec3 } from './types';
 import { aimAnglesAt, eyePosition, traceShot } from './combat';
-import { angleDelta, clamp, distance, normalize, sub } from './math';
+import { MOVE } from './movement';
+import { WEAPONS } from './weapons';
+import { angleDelta, clamp, distance, sub } from './math';
 
 function idleInput(p: PlayerState, seq: number): InputFrame {
   return {
@@ -19,23 +21,72 @@ function idleInput(p: PlayerState, seq: number): InputFrame {
   };
 }
 
+/** Where a target was last seen, with the velocity read while it was visible. */
+interface Memory {
+  x: number;
+  y: number;
+  z: number;
+  at: number;
+}
+
+interface WeaponChoice {
+  slot: number;
+  kind: 'gun' | 'melee' | 'heal';
+  /** A heal is used on its own cadence, not on the burst timer. */
+  heal: boolean;
+}
+
+/** Distance bands the bot reasons in, in metres. */
+const CLOSE = 4.6;
+const MID = 9.5;
+const FAR = 19;
+
 /**
- * Milestone-1 bot: patrols, closes distance, strafes, bursts fire with
- * deliberate aim error. It drives the same InputFrame and stepMovement as a
- * human, so bots are subject to identical physics, cooldowns and hit rules.
+ * Bot brain. It drives the same InputFrame a human does, so it is bound by the
+ * same speed caps, slide gate, cooldowns, ammo and line-of-sight rules.
+ *
+ * What it knows is only what a player could know: it must see you to aim at
+ * you, it remembers your last seen position for a few seconds, and it never
+ * fires through geometry. What makes it better than a turret is discipline -
+ * it leads moving targets, keeps one target instead of flicking between two,
+ * backs off to reload or heal, uses cover when it cannot see you, picks the
+ * shotgun and blade at their ranges, and slides to close or break away.
  */
 export class BotBrain {
   private seq = 0;
+
+  private targetId: string | null = null;
+  private memory: Memory | null = null;
+  private lastSeenAt = -Infinity;
+  private acquireAt = -1;
+
   private strafe = 1;
   private nextStrafeAt = 0;
   private burstEnd = 0;
   private restEnd = 0;
+  private nextAimRefresh = 0;
   private aimErrorYaw = 0;
   private aimErrorPitch = 0;
-  private nextAimRefresh = 0;
-  private acquireAt = -1;
 
-  constructor(private rng: () => number) {}
+  private nextJumpAt = 0;
+  private nextSlideAt = 0;
+  private detourUntil = 0;
+  private detourAngle = 0;
+  private nextMoveCheckAt = 0;
+  private lastPos = { x: 0, z: 0 };
+  private patrol: { x: number; z: number } | null = null;
+  private patrolUntil = 0;
+
+  /** Per-bot personality, so a skirmish is not three identical opponents. */
+  private readonly reaction: number;
+  private readonly aimSkill: number;
+  private readonly aggression: number;
+
+  constructor(private rng: () => number) {
+    this.reaction = 0.2 + rng() * 0.25;
+    this.aimSkill = 0.65 + rng() * 0.55;
+    this.aggression = 0.45 + rng() * 0.5;
+  }
 
   think(
     self: PlayerState,
@@ -45,57 +96,178 @@ export class BotBrain {
     dt: number,
   ): InputFrame {
     this.seq++;
-    if (!self.alive) return idleInput(self, this.seq);
-
-    const target = this.pickTarget(self, players);
-    if (!target) return idleInput(self, this.seq);
-
-    if (now >= this.nextAimRefresh) {
-      this.nextAimRefresh = now + 0.25 + this.rng() * 0.35;
-      this.aimErrorYaw = (this.rng() - 0.5) * 0.12;
-      this.aimErrorPitch = (this.rng() - 0.5) * 0.08;
+    if (!self.alive) {
+      this.targetId = null;
+      this.memory = null;
+      this.acquireAt = -1;
+      return idleInput(self, this.seq);
     }
 
-    const aimPoint: Vec3 = {
-      x: target.pos.x,
-      y: target.pos.y + (target.sliding ? 0.6 : 1.15),
-      z: target.pos.z,
-    };
-    // Bots aim the crosshair, not their eyes: bullets follow the camera ray.
+    const target = this.pickTarget(self, players, arena, now);
+    if (!target) {
+      this.acquireAt = -1;
+      return idleInput(self, this.seq);
+    }
+
+    const dist = distance(self.pos, target.pos);
+    const visible = this.canSee(self, target, arena);
+    const targetSpeed = Math.hypot(target.vel.x, target.vel.z);
+
+    if (visible) {
+      this.lastSeenAt = now;
+      this.memory = { x: target.pos.x, y: target.pos.y, z: target.pos.z, at: now };
+      if (this.acquireAt < 0) this.acquireAt = now;
+    } else {
+      this.acquireAt = -1;
+    }
+
+    // Aim at where the target will be, not where it is. Hitscan removes the
+    // need to lead for travel time, but a human still leads the turn and the
+    // reaction, so a moving target is led by roughly a tenth of a second.
+    const lead = clamp(dist / 70, 0.02, 0.12);
+    const aimPoint: Vec3 = visible
+      ? {
+          x: target.pos.x + target.vel.x * lead,
+          y: target.pos.y + (target.sliding ? 0.6 : 1.2),
+          z: target.pos.z + target.vel.z * lead,
+        }
+      : this.memory && now - this.memory.at < 4
+        ? { x: this.memory.x, y: this.memory.y + 1.2, z: this.memory.z }
+        : { x: target.pos.x, y: target.pos.y + 1.2, z: target.pos.z };
+
+    if (now >= this.nextAimRefresh) {
+      this.nextAimRefresh = now + 0.2 + this.rng() * 0.3;
+      // Error grows with how fast the target is moving, so strafing is a real
+      // defence instead of decoration; it does not grow with range, because a
+      // bot that cannot hit at 20 m is just free points.
+      const scale = 0.042 * this.aimSkill * (1 + clamp(targetSpeed / 12, 0, 0.9));
+      this.aimErrorYaw = (this.rng() - 0.5) * scale;
+      this.aimErrorPitch = (this.rng() - 0.5) * scale * 0.6;
+    }
+
     const want = aimAnglesAt(self, aimPoint, arena);
-    const turn = 5.5 * dt;
+    const turn = 7.4 * dt;
     const yaw = self.yaw + clamp(angleDelta(self.yaw, want.yaw + this.aimErrorYaw), -turn, turn);
     const pitch = self.pitch + clamp(angleDelta(self.pitch, want.pitch + this.aimErrorPitch), -turn, turn);
 
-    const toTarget = normalize(sub(target.pos, self.pos));
+    const toTarget = sub(target.pos, self.pos);
     const flatLen = Math.hypot(toTarget.x, toTarget.z);
     const flatX = flatLen > 1e-6 ? toTarget.x / flatLen : 0;
     const flatZ = flatLen > 1e-6 ? toTarget.z / flatLen : 0;
 
-    const dist = distance(self.pos, target.pos);
-    const visible = this.canSee(self, target, arena);
-
-    // Give a human a moment: bots only start shooting after tracking briefly.
-    if (!visible) this.acquireAt = -1;
-    else if (this.acquireAt < 0) this.acquireAt = now;
-    const reacted = this.acquireAt >= 0 && now - this.acquireAt > 0.65;
-
     if (now >= this.nextStrafeAt) {
-      this.nextStrafeAt = now + 0.8 + this.rng() * 1.1;
+      this.nextStrafeAt = now + 0.7 + this.rng() * 1.2;
       this.strafe = this.rng() > 0.5 ? 1 : -1;
     }
 
+    const choice = this.pickWeapon(self, dist, visible, now);
+
+    // --- where to go -------------------------------------------------------
     let moveX = 0;
     let moveZ = 0;
-    if (!visible || dist > 16) {
+    let sprint = false;
+
+    if (choice.heal) {
+      // Patch up out of the fight: back away while keeping the target in view.
+      moveX = -flatX * 0.85 - flatZ * this.strafe * 0.55;
+      moveZ = -flatZ * 0.85 + flatX * this.strafe * 0.55;
+    } else if (!visible) {
+      // No line of sight: push to where the target was, which is how a player
+      // re-acquires someone who ducked behind cover. With nothing remembered the
+      // bot patrols the map instead of standing still like a sentry.
+      const memory = this.memory;
+      let goX = 0;
+      let goZ = 0;
+      if (memory && now - memory.at < 4) {
+        goX = memory.x;
+        goZ = memory.z;
+      } else {
+        if (!this.patrol || now >= this.patrolUntil) {
+          const centre = this.centre(arena);
+          const spot = this.rng() > 0.45 ? centre : arena.spawns[Math.floor(this.rng() * arena.spawns.length)].pos;
+          this.patrol = { x: spot.x, z: spot.z };
+          this.patrolUntil = now + 3 + this.rng() * 2.5;
+        }
+        goX = this.patrol.x;
+        goZ = this.patrol.z;
+      }
+      const dx = goX - self.pos.x;
+      const dz = goZ - self.pos.z;
+      const len = Math.hypot(dx, dz);
+      if (len > 1.2) {
+        moveX = dx / len;
+        moveZ = dz / len;
+        sprint = len > 7;
+      }
+    } else if (dist < CLOSE) {
+      if (choice.kind === 'melee') {
+        // Blade out: commit, but stop at swing distance. Walking into the target
+        // spins the aim rig around the shoulder offset and never lines up.
+        if (dist > 2.3) {
+          moveX = flatX;
+          moveZ = flatZ;
+        } else {
+          moveX = -flatZ * this.strafe * 0.4;
+          moveZ = flatX * this.strafe * 0.4;
+        }
+      } else if (self.health < 40 || self.reloadEndsAt > now) {
+        // Hurt or reloading up close: break away instead of trading.
+        moveX = -flatX * 0.75 - flatZ * this.strafe;
+        moveZ = -flatZ * 0.75 + flatX * this.strafe;
+      } else {
+        // Healthy with a rifle: circle at close range rather than backpedal,
+        // which is half the speed and gives up the damage race.
+        moveX = -flatZ * this.strafe + flatX * 0.15;
+        moveZ = flatX * this.strafe + flatZ * 0.15;
+      }
+    } else if (choice.kind === 'melee') {
       moveX = flatX;
       moveZ = flatZ;
-    } else if (dist < 5) {
-      moveX = -flatX;
-      moveZ = -flatZ;
+      sprint = true;
+    } else if (dist < MID) {
+      moveX = -flatZ * this.strafe + flatX * 0.25;
+      moveZ = flatX * this.strafe + flatZ * 0.25;
+    } else if (dist < FAR) {
+      moveX = -flatZ * this.strafe * 0.8 + flatX * 0.6;
+      moveZ = flatX * this.strafe * 0.8 + flatZ * 0.6;
+      sprint = this.aggression > 0.6;
     } else {
-      moveX = -flatZ * this.strafe;
-      moveZ = flatX * this.strafe;
+      moveX = flatX;
+      moveZ = flatZ;
+      sprint = true;
+    }
+
+    const wantsMove = Math.hypot(moveX, moveZ) > 0.05;
+
+    // Walking into a wall looks broken; if the bot has barely moved while it
+    // wanted to, turn off the wall it is scraping for a moment. The first check
+    // has to wait for a tick of movement, or the bot detours before it starts.
+    if (this.nextMoveCheckAt === 0) {
+      this.lastPos = { x: self.pos.x, z: self.pos.z };
+      this.nextMoveCheckAt = now + 0.5;
+    }
+    if (wantsMove && now >= this.nextMoveCheckAt) {
+      this.nextMoveCheckAt = now + 0.45;
+      const moved = Math.hypot(self.pos.x - this.lastPos.x, self.pos.z - this.lastPos.z);
+      if (moved < 0.12 && now >= this.detourUntil) {
+        this.detourUntil = now + 0.7;
+        this.detourAngle = (this.rng() > 0.5 ? 1 : -1) * (Math.PI / 2 + this.rng() * 0.6);
+      }
+      this.lastPos = { x: self.pos.x, z: self.pos.z };
+    }
+
+    if (wantsMove) {
+      if (now < this.detourUntil) {
+        const cos = Math.cos(this.detourAngle);
+        const sin = Math.sin(this.detourAngle);
+        const rx = moveX * cos - moveZ * sin;
+        const rz = moveX * sin + moveZ * cos;
+        moveX = rx;
+        moveZ = rz;
+      }
+      const heading = this.avoid(self, arena, moveX, moveZ);
+      moveX = heading.x;
+      moveZ = heading.z;
     }
 
     const fwdX = -Math.sin(yaw);
@@ -110,12 +282,51 @@ export class BotBrain {
       right /= mag;
     }
 
+    // --- when to fire ------------------------------------------------------
     if (now >= this.burstEnd && now >= this.restEnd) {
-      this.burstEnd = now + 0.45 + this.rng() * 0.7;
-      this.restEnd = this.burstEnd + 0.35 + this.rng() * 0.6;
+      this.burstEnd = now + 0.55 + this.rng() * 0.5;
+      this.restEnd = this.burstEnd + 0.2 + this.rng() * 0.25;
     }
-    const aligned = Math.abs(angleDelta(self.yaw, want.yaw)) < 0.13;
-    const fire = reacted && aligned && visible && dist < 45 && now < this.burstEnd;
+
+    const reacted = this.acquireAt >= 0 && now - this.acquireAt > this.reaction;
+    // Tight at range (a degree there is a body width of miss), loose up close.
+    const tolerance = clamp(0.24 - dist * 0.0025, 0.09, 0.24);
+    const aligned = Math.abs(angleDelta(yaw, want.yaw)) < (choice.kind === 'melee' ? 0.3 : tolerance);
+
+    let fire = false;
+    if (choice.heal) {
+      fire = now >= (self.nextFireAt[choice.slot] ?? 0);
+    } else if (choice.kind === 'melee') {
+      fire = visible && dist <= 3.0 && aligned && reacted;
+    } else {
+      fire = visible && reacted && aligned && now < this.burstEnd;
+    }
+
+    // --- edges: jump, slide, reload ---------------------------------------
+    let jump = false;
+    if (visible && dist < 8 && now - self.lastDamageAt < 0.5 && now >= this.nextJumpAt) {
+      jump = true;
+      this.nextJumpAt = now + 2.6;
+    }
+
+    const speed = Math.hypot(self.vel.x, self.vel.z);
+    let slide = false;
+    if (
+      visible &&
+      self.onGround &&
+      now >= self.slideReadyAt &&
+      now >= this.nextSlideAt &&
+      speed >= MOVE.slideMinSpeed
+    ) {
+      const closing = dist > MID && dist < 24;
+      const escaping = dist < CLOSE;
+      if ((closing || escaping) && this.rng() > 0.45) {
+        slide = true;
+        this.nextSlideAt = now + 0.8;
+      }
+    }
+
+    const reload = this.shouldReload(self, dist, visible, now);
 
     return {
       seq: this.seq,
@@ -123,34 +334,122 @@ export class BotBrain {
       right,
       yaw,
       pitch,
-      sprint: dist > 14,
-      jump: false,
-      slide: false,
+      sprint,
+      jump,
+      slide,
       fire,
-      reload: false,
-      slot: null,
+      reload,
+      slot: choice.slot !== self.activeSlot ? choice.slot : null,
     };
   }
 
-  private pickTarget(self: PlayerState, players: PlayerState[]): PlayerState | null {
+  private pickTarget(
+    self: PlayerState,
+    players: PlayerState[],
+    arena: Arena,
+    now: number,
+  ): PlayerState | null {
     let best: PlayerState | null = null;
-    let bestDist = Infinity;
+    let bestScore = -Infinity;
     for (const p of players) {
       if (!p.alive || p.team === self.team) continue;
-      const d = distance(self.pos, p.pos);
-      if (d < bestDist) {
-        bestDist = d;
+      const visible = this.canSee(self, p, arena);
+      const sticky = p.id === this.targetId && now - this.lastSeenAt < 2.5 ? 70 : 0;
+      const score = sticky + (visible ? 90 : 0) - distance(self.pos, p.pos);
+      if (score > bestScore) {
+        bestScore = score;
         best = p;
       }
     }
+    if (best && best.id !== this.targetId) {
+      // A new opponent means a fresh reaction time, not an instant headshot.
+      this.acquireAt = -1;
+      this.targetId = best.id;
+    }
+    if (!best) {
+      this.targetId = null;
+      this.acquireAt = -1;
+    }
     return best;
+  }
+
+  private pickWeapon(self: PlayerState, dist: number, visible: boolean, now: number): WeaponChoice {
+    const medkit = self.loadout.indexOf('medkit');
+    if (
+      medkit >= 0 &&
+      self.health <= 55 &&
+      (self.ammo[medkit] ?? 0) > 0 &&
+      now >= (self.nextFireAt[medkit] ?? 0) &&
+      (!visible || dist > 12)
+    ) {
+      return { slot: medkit, kind: 'heal', heal: true };
+    }
+
+    const blade = self.loadout.indexOf('blade');
+    if (blade >= 0 && visible && dist < 2.8) return { slot: blade, kind: 'melee', heal: false };
+
+    const shotgun = self.loadout.indexOf('shotgun');
+    const shotgunReady = shotgun >= 0 && (self.ammo[shotgun] ?? 0) > 0;
+    if (shotgunReady && visible && dist < 6.5) return { slot: shotgun, kind: 'gun', heal: false };
+
+    const rifle = self.loadout.indexOf('rifle');
+    if (rifle < 0) return { slot: 0, kind: 'gun', heal: false };
+    if ((self.ammo[rifle] ?? 0) === 0 && shotgunReady) return { slot: shotgun, kind: 'gun', heal: false };
+    return { slot: rifle, kind: 'gun', heal: false };
+  }
+
+  /** Reload behind cover or at range, never mid-duel in the open. */
+  private shouldReload(self: PlayerState, dist: number, visible: boolean, now: number): boolean {
+    const def = WEAPONS[self.loadout[self.activeSlot] ?? ''];
+    if (!def || def.slotKind !== 'gun') return false;
+    if (self.reloadEndsAt > now) return false;
+    const ammo = self.ammo[self.activeSlot] ?? 0;
+    if (ammo >= Math.max(3, def.magSize * 0.2)) return false;
+    return !visible || dist > 20;
+  }
+
+  /** Midpoint of the spawn ring: a stand-in for "the middle of the map". */
+  private centre(arena: Arena): { x: number; z: number } {
+    if (arena.spawns.length === 0) return { x: 0, z: 0 };
+    let x = 0;
+    let z = 0;
+    for (const spawn of arena.spawns) {
+      x += spawn.pos.x;
+      z += spawn.pos.z;
+    }
+    return { x: x / arena.spawns.length, z: z / arena.spawns.length };
+  }
+
+  /** First heading that is not about to walk into a wall. */
+  private avoid(self: PlayerState, arena: Arena, x: number, z: number): { x: number; z: number } {
+    const len = Math.hypot(x, z) || 1;
+    const nx = x / len;
+    const nz = z / len;
+    for (const angle of [0, 0.55, -0.55, 1.1, -1.1, 1.7, -1.7, Math.PI]) {
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const dx = nx * cos - nz * sin;
+      const dz = nx * sin + nz * cos;
+      if (this.clearAhead(self, arena, dx, dz, 2.4)) return { x: dx, z: dz };
+    }
+    return { x: nx, z: nz };
+  }
+
+  private clearAhead(self: PlayerState, arena: Arena, dx: number, dz: number, reach: number): boolean {
+    const eye = eyePosition(self);
+    const trace = traceShot(eye, { x: dx, y: 0, z: dz }, reach, arena, [], self.id);
+    return trace.distance >= reach - 0.01;
   }
 
   private canSee(self: PlayerState, target: PlayerState, arena: Arena): boolean {
     const eye = eyePosition(self);
     const to: Vec3 = { x: target.pos.x, y: target.pos.y + 1.15, z: target.pos.z };
-    const dir = normalize(sub(to, eye));
-    const trace = traceShot(eye, dir, 80, arena, [self, target], self.id);
+    const dx = to.x - eye.x;
+    const dy = to.y - eye.y;
+    const dz = to.z - eye.z;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const dir = { x: dx / len, y: dy / len, z: dz / len };
+    const trace = traceShot(eye, dir, 80, arena, [target], self.id);
     return trace.targetId === target.id;
   }
 }

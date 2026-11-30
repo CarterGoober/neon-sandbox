@@ -66,8 +66,17 @@
               <input id="callsign" maxlength="12" spellcheck="false" autocomplete="off" value="PLAYER" />
             </label>
             <div class="lobby-actions">
-              <button id="quick-match" type="button">QUICK MATCH</button>
+              <button id="host-online" type="button">HOST ONLINE</button>
+              <button id="join-online" type="button" class="ghost">JOIN ONLINE</button>
+            </div>
+            <div id="peer-box" class="hidden">
+              <p id="peer-hint">SEND THE INVITE TO YOUR OPPONENT.</p>
+              <textarea id="peer-code" spellcheck="false" autocomplete="off" rows="3"></textarea>
+              <button id="peer-next" type="button">CONTINUE</button>
+            </div>
+            <div class="lobby-actions">
               <button id="practice" type="button" class="ghost">PRACTICE VS BOTS</button>
+              <button id="quick-match" type="button" class="ghost">SERVER DUEL</button>
             </div>
           </div>
 

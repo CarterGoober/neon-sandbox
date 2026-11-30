@@ -8,6 +8,10 @@ import { Hud } from './ui/hud';
 import { InputController } from './input';
 import { LocalTransport } from './net/local';
 import { SocketTransport, type DuelEvents } from './net/socket';
+import { HostTransport } from './net/host';
+import { GuestTransport } from './net/guest';
+import { hostLink, guestLink, type GuestLink, type HostLink } from './net/webrtc';
+import type { Link } from './net/link';
 import type { Transport } from './net/transport';
 import { GameAudio } from './audio';
 import { cameraPose, eyePosition, muzzlePosition } from '../shared/combat';
@@ -38,6 +42,12 @@ const playButton = document.getElementById('play-button') as HTMLButtonElement |
 const quickMatchButton = document.getElementById('quick-match') as HTMLButtonElement | null;
 const practiceButton = document.getElementById('practice') as HTMLButtonElement | null;
 const callsignInput = document.getElementById('callsign') as HTMLInputElement | null;
+const hostOnlineButton = document.getElementById('host-online') as HTMLButtonElement | null;
+const joinOnlineButton = document.getElementById('join-online') as HTMLButtonElement | null;
+const peerBox = document.getElementById('peer-box');
+const peerCode = document.getElementById('peer-code') as HTMLTextAreaElement | null;
+const peerHint = document.getElementById('peer-hint');
+const peerNextButton = document.getElementById('peer-next') as HTMLButtonElement | null;
 const modeLabel = document.getElementById('mode-label');
 const netStatus = document.getElementById('net-status');
 const audioState = document.getElementById('audio-state');
@@ -220,6 +230,7 @@ function showResult(result: { winner: number; score: [number, number] }): void {
 function leaveToLobby(): void {
   transport?.dispose();
   transport = null;
+  closePeer();
   clearViews();
   hideResult();
   lobbyState = 'lobby';
@@ -297,6 +308,174 @@ function startDuel(): void {
   activate(next);
   next.queue(callsign());
 }
+
+// --- peer-to-peer duel ---------------------------------------------------
+// Two browsers connect directly over WebRTC. The deployed build has no
+// signalling service, so the invite and reply codes travel by hand; once the
+// channel is open, the host's tab is the authority.
+
+type PeerStage = 'idle' | 'host-code' | 'host-wait' | 'join-code' | 'join-ready';
+
+let peerStage: PeerStage = 'idle';
+let hostSession: HostLink | null = null;
+let guestSession: GuestLink | null = null;
+let guestOpen: Promise<Link> | null = null;
+
+/** Hide the exchange box without touching a connection that is already live. */
+function resetPeerUi(): void {
+  peerStage = 'idle';
+  show(peerBox, false);
+  if (peerCode) peerCode.value = '';
+}
+
+/** Drop any half-finished invite, e.g. when backing out to the lobby. */
+function closePeer(): void {
+  hostSession?.close();
+  guestSession?.close();
+  hostSession = null;
+  guestSession = null;
+  guestOpen = null;
+  resetPeerUi();
+}
+
+function showPeer(hint: string, code: string, action: string): void {
+  show(peerBox, true);
+  if (peerHint) peerHint.textContent = hint;
+  if (peerCode) peerCode.value = code;
+  if (peerNextButton) peerNextButton.textContent = action;
+}
+
+function startHosting(): void {
+  closePeer();
+  hideResult();
+  peerStage = 'host-code';
+  setStatus('CREATING INVITE…');
+  setNet('PEER TO PEER');
+  hostSession = hostLink();
+  hostSession.code
+    .then((code) => {
+      showPeer('Send this invite to your opponent, then paste their reply here.', code, 'CONNECT');
+      setStatus('INVITE READY');
+    })
+    .catch((error: Error) => setStatus(`ERROR · ${error.message}`));
+}
+
+function startJoining(): void {
+  closePeer();
+  hideResult();
+  peerStage = 'join-code';
+  setStatus('PASTE YOUR INVITE');
+  setNet('PEER TO PEER');
+  showPeer('Paste the invite your opponent sent you.', '', 'READ INVITE');
+}
+
+function startHostMatch(link: Link): void {
+  const next = new HostTransport({
+    arena,
+    name: callsign(),
+    opponent: 'OPPONENT',
+    link,
+    onStatus: (text) => setNet(text),
+    onOver: (result) => showResult(result),
+  });
+  resetPeerUi();
+  hostSession = null;
+  guestSession = null;
+  guestOpen = null;
+  activate(next);
+  if (modeLabel) modeLabel.textContent = 'ONLINE DUEL';
+  setStatus('MATCH STARTED');
+  setNet('PEER · YOU ARE HOST');
+  seedAim();
+  audio.ensure();
+  input.requestLock();
+}
+
+function startGuestMatch(link: Link): void {
+  const next = new GuestTransport({
+    arena,
+    name: callsign(),
+    link,
+    onStatus: (text) => setNet(text),
+    onOver: (result) => showResult(result),
+  });
+  resetPeerUi();
+  hostSession = null;
+  guestSession = null;
+  guestOpen = null;
+  activate(next);
+  if (modeLabel) modeLabel.textContent = 'ONLINE DUEL';
+  setStatus('MATCH STARTED');
+  setNet('PEER · GUEST');
+  seedAim();
+  audio.ensure();
+  input.requestLock();
+}
+
+async function peerNext(): Promise<void> {
+  const code = (peerCode?.value ?? '').trim();
+
+  if (peerStage === 'host-code' && hostSession) {
+    if (!code) {
+      setStatus('PASTE YOUR OPPONENT’S REPLY FIRST');
+      return;
+    }
+    peerStage = 'host-wait';
+    setStatus('CONNECTING…');
+    try {
+      const link = await hostSession.accept(code);
+      startHostMatch(link);
+    } catch (error) {
+      peerStage = 'host-code';
+      setStatus(`ERROR · ${(error as Error).message}`);
+    }
+    return;
+  }
+
+  if (peerStage === 'join-code') {
+    if (!code) {
+      setStatus('PASTE AN INVITE FIRST');
+      return;
+    }
+    setStatus('READING INVITE…');
+    const session = guestLink(code);
+    guestSession = session;
+    try {
+      const reply = await session.code;
+      guestOpen = session.link;
+      peerStage = 'join-ready';
+      showPeer('Send this reply back to the host, then drop in.', reply, 'DROP IN');
+      setStatus('REPLY READY');
+    } catch (error) {
+      setStatus(`ERROR · ${(error as Error).message}`);
+    }
+    return;
+  }
+
+  if (peerStage === 'join-ready' && guestOpen) {
+    setStatus('WAITING FOR HOST…');
+    try {
+      startGuestMatch(await guestOpen);
+    } catch (error) {
+      setStatus(`ERROR · ${(error as Error).message}`);
+    }
+  }
+}
+
+hostOnlineButton?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  startHosting();
+});
+
+joinOnlineButton?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  startJoining();
+});
+
+peerNextButton?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  void peerNext();
+});
 
 /**
  * A refresh inside the reconnect grace should land back in the live duel, so the

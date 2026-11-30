@@ -7,14 +7,16 @@ white sandbox arena, hitscan weapons and a slide that actually gets you out of
 trouble. Everything in the game — geometry, textures, models, sounds — is created
 in this repository. Nothing is derived from another game's assets.
 
-**Current state: milestone 2 in progress — authoritative online 1v1 over
-WebSockets, plus the milestone-1 bot practice.** Accounts, unlocks and persistence
-are still ahead; see the roadmap at the end.
+**Current state: milestone 2 in progress — online 1v1 two ways: a peer-to-peer
+duel that needs no server at all, and the hosted-WebSocket duel for when you have
+one; plus the milestone-1 bot practice.** Accounts, unlocks and persistence are
+still ahead; see the roadmap at the end.
 
 **Play it in the browser: <https://roblox-rivals-copy-bylw1c.freebuff.site/>** — the
-deployed client build. Practice vs bots runs entirely in your tab; online duels
-need the match server described under [Deploying](#deploying), which is not running
-at that address yet.
+deployed client build. Practice vs bots runs entirely in your tab, and **HOST
+ONLINE** / **JOIN ONLINE** pair two browsers directly over a WebRTC data channel
+with a copy-pasted invite, so online play works from that static build too. The
+WebSocket duel needs the match server described under [Deploying](#deploying).
 
 ![A red fighter sliding across the white sandbox arena while an opponent trades shots from cover](artifacts/arena.webp)
 
@@ -34,11 +36,13 @@ npm run dev        # client + Vite dev server on http://localhost:3000
 `npm ci` installs the locked dependency versions; plain `npm install` also works.
 Node 22 or newer.
 
-Open two browser tabs, enter a callsign and press **QUICK MATCH** in both. The
-server pairs them into a duel, assigns red and cyan, and runs the only simulation;
-each tab predicts its own movement and renders everyone else from snapshots.
-**PRACTICE VS BOTS** starts the offline 2v2 skirmish (VEX on your side, NULL-7 and
-KILN against you) with the same simulation run in the tab.
+Online works without the server: press **HOST ONLINE**, send the invite it gives
+you to the other player, paste their reply back, and they paste the invite and the
+answer. The host's tab runs the match and the guest plays from it. With
+`npm run server` running, **SERVER DUEL** in two tabs is the hosted version of the
+same duel and needs no code exchange. **PRACTICE VS BOTS** starts the offline 2v2
+skirmish (VEX on your side, NULL-7 and KILN against you) with the same simulation
+run in the tab.
 
 To serve the built client and the socket from one process:
 
@@ -54,6 +58,7 @@ npm run server     # http://localhost:8080, PORT=<port> to override
 | `npm run server` | Authoritative room server (WebSocket at `/ws`, serves `dist/` if built) |
 | `npm run measure` | Headless measurement of slide vs sprint, jump arc, cooldowns |
 | `npm run smoke` | Headless combat/bot/cover checks against the shared sim |
+| `npm run peer-smoke` | Headless host/guest peer duel over an in-memory link |
 | `npm run net-smoke` | Headless two-client network checks against the real server |
 
 No environment variables are required for local play. The dev server proxies
@@ -93,8 +98,12 @@ server/                Node room server (the authority)
   room.ts              30 Hz match loop, 20 Hz snapshots, result, reconnect
 src/client/            three.js client
   net/local.ts         practice transport: runs Match in the tab
-  net/socket.ts        online transport: input up, snapshots down, prediction
-  net/transport.ts     the small surface both transports implement
+  net/socket.ts        hosted duel transport: input up, snapshots down, prediction
+  net/host.ts          peer host: runs the Match and applies the guest's frames
+  net/guest.ts         peer guest: prediction and reconciliation, no authority
+  net/link.ts          peer wire contract, frame sanitising, in-memory pairing
+  net/webrtc.ts        invite/reply code exchange over a WebRTC data channel
+  net/transport.ts     the small surface every transport implements
   render/              scene, arena, character, weapon models, effects, textures
   ui/hud.ts            inventory, vitals, crosshair, kill feed, respawn
   audio.ts             procedural WebAudio weapons, hits, movement, UI
@@ -148,6 +157,61 @@ scripts/               headless measurement, simulation and network checks
   is dropped; and `SIGTERM` refuses new play, closes clients with a going-away
   frame and exits cleanly. `npm run net-smoke` checks every one of those.
 
+### Bots
+
+`src/shared/bots.ts` is a perception-limited opponent, not an aimbot. It fires
+only with a clear `traceShot` line of sight, leads a target that is moving, scales
+its aim error with distance and with the target's speed, sticks to one target
+instead of flicking between two, patrols map points when it knows nothing, and
+probes for walls before it walks. Each bot rolls its own reaction time, turn rate
+and burst pattern, chooses a weapon by range (blade inside 2.8 m, shotgun inside
+6.5 m), reloads an empty magazine, heals when hurt and out of the fight, and
+slides to close a long gap.
+
+Head-to-head against the previous brain, five 120 s matches in the real arena,
+both players driven by the respective brain:
+
+```
+new brain wins 5/5 seeds   kills 46-22   damage 5944 vs 4253
+```
+
+The old brain's two measured weaknesses: it advanced on the enemy's live position
+without line of sight (effectively omniscient), and it held the rifle at every
+range with roughly a 50 % fire duty cycle.
+
+### Peer duels, no server
+
+The deployed build is static, so the WebSocket room cannot run there. **HOST
+ONLINE** and **JOIN ONLINE** add a second online path that needs no host at all:
+
+- **One authority still.** The host's tab runs the same `Match` the Node room
+  runs, at the same fixed 30 Hz, applying its own input frames and the guest's.
+  It ships snapshots at 15 Hz with an ack of the last guest frame it used, and
+  ends the duel at 15 eliminations.
+- **The guest predicts only itself**, exactly like the socket client: re-base on
+  the snapshot, replay the frames still in flight, smooth the leftover error.
+  Health, ammo and score are never predicted.
+- **The connection is a WebRTC data channel**, so it works from a static page with
+  no signalling service: the host's invite and the guest's reply are gzipped
+  base64 blobs exchanged by copy and paste. STUN is the only outside dependency,
+  and on one network the local candidates are enough on their own.
+- **Every guest frame is sanitised before it reaches the simulation**
+  (`src/client/net/link.ts`): movement clamped to ±1, pitch clamped, unknown
+  slots dropped, non-numeric sequences rejected - the same rules the server
+  applies to sockets.
+
+`npm run peer-smoke` — 7/7 checks over an in-memory link:
+
+```
+PASS  guest input drives the host authority        guest travelled 2.18 m on the host
+PASS  guest receives both players in snapshots     2 players, sim time 2.00s
+PASS  guest prediction stays close to the authority  prediction differs by 0.000 m
+PASS  host and guest agree on the score            0-0 vs 0-0
+PASS  host damage reaches the guest                5 hits, guest health 0
+PASS  a tampered input frame is clamped            forward 1, right -1, pitch 1.35, slot 3
+PASS  leaving the duel ends it for the host        host saw score 1-0
+```
+
 ## Measured results
 
 `npm run measure` — shared sim, 30 Hz, flat ground, identical 0.3 s run-up, same
@@ -164,7 +228,7 @@ slide cooldown blocks immediate re-slide: yes
 slide from a standstill is refused: yes
 ```
 
-`npm run smoke` — 18/18 checks pass, including the cover and movement regressions:
+`npm run smoke` — 25/25 checks pass, including the cover, movement and bot regressions:
 
 ```
 PASS  fire rate limited to weapon rpm           10 shots in the first 1.0s (rifle 640 rpm)
@@ -185,6 +249,14 @@ PASS  a slide keeps the direction you were running
                                                  direction retained 1.00, run 9.60 -> slide 16.07 m/s
 PASS  a full sprint strafe can slide             strafe 8.45 m/s vs gate 8.16, sliding true
 PASS  a sprint backpedal cannot slide            backpedal 5.95 m/s vs gate 8.16, sliding false
+PASS  bot leads a sprinting, strafing target    34 hits in 10s against a target moving at 8.4 m/s
+PASS  bot empties a magazine and reloads        46 shots, 1 reloads in 8s
+PASS  bot draws the blade at point blank        6 blade swings inside 2.4 m
+PASS  bot slides to close a long gap            1 slides while chasing from 27 m
+PASS  bot patches up when hurt and out of the fight 1 heals at 40 HP
+PASS  bot never fires through cover, and does fire when clear
+                                                0 shots at a walled target, 4 once it was visible
+PASS  two bots duel to a score                  3 kills in 40s, 1-2 (moved 40.5 / 34.0 m)
 ```
 
 `npm run net-smoke` — 33/33 checks pass against the real server. Seventeen cover
@@ -203,7 +275,7 @@ while one that does stays connected; and a spawned server that answers `/health`
 sends a going-away close on `SIGTERM` and exits 0.
 
 `npm run typecheck` is clean under `strict` with `noUnusedLocals`, and
-`npm run build` produces `dist/` (`525 kB` JS, `10.8 kB` CSS before gzip).
+`npm run build` produces `dist/` (`528 kB` JS, `11.2 kB` CSS before gzip).
 
 ## Deploying
 
@@ -338,9 +410,10 @@ balancer stops sending new players before the process goes away.
 - Postgres, Prisma and `docker-compose.yml` (next part of milestone 2: accounts,
   persisted inventory and match history)
 - Unlocks, currency and the loadout screen (milestone 4)
-- Online 2v2 / 5v5 (the room is written for a fixed two-player duel)
-- A hosted match server: the public build above is static, so its online duel is
-  not playable until the deploy steps are run against a live account (milestone 5)
+- Online 2v2 / 5v5 (both duel paths are written for a fixed two-player match)
+- A hosted match server: the public build above is static, so its WebSocket duel
+  needs the deploy steps run against a live account; peer duels need nothing
+  (milestone 5)
 - Server-side anti-cheat beyond input validation (no movement history checks yet)
 
 ## Assets
