@@ -9,13 +9,23 @@ in this repository. Nothing is derived from another game's assets.
 WebSockets, plus the milestone-1 bot practice.** Accounts, unlocks and persistence
 are still ahead; see the roadmap at the end.
 
+![A red fighter sliding across the white sandbox arena while an opponent trades shots from cover](artifacts/arena.png)
+
+![The NEON SANDBOX title card with the control list over a blurred arena](artifacts/start.png)
+
+*Screenshots of the running game: a practice skirmish in the arena, and the title
+card.*
+
 ## Run it
 
 ```bash
-npm install
+npm ci             # exact versions from package-lock.json
 npm run server     # authoritative match server on ws://localhost:8080
 npm run dev        # client + Vite dev server on http://localhost:3000
 ```
+
+`npm ci` installs the locked dependency versions; plain `npm install` also works.
+Node 18 or newer.
 
 Open two browser tabs, enter a callsign and press **QUICK MATCH** in both. The
 server pairs them into a duel, assigns red and cyan, and runs the only simulation;
@@ -180,6 +190,7 @@ to the player who stayed.
 Every texture is drawn at runtime on a canvas (`render/textures.ts`) and sampled
 with `NearestFilter`; every model is built from `BoxGeometry` in code
 (`render/character.ts`, `render/weaponModels.ts`); every sound is synthesised from
-oscillators and white noise (`audio.ts`). There are no image, audio or model files
-in the repository, which makes "no asset is derived from another game" checkable
-rather than a claim.
+oscillators and white noise (`audio.ts`). The only image files in the repository are
+the two screenshots under `artifacts/`, captured from the running game; nothing the
+game renders or plays comes from a file, which makes "no asset is derived from
+another game" checkable rather than a claim.
