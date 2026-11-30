@@ -51,8 +51,9 @@ npm run server     # http://localhost:8080, PORT=<port> to override
 | `npm run smoke` | Headless combat/bot/cover checks against the shared sim |
 | `npm run net-smoke` | Headless two-client network checks against the real server |
 
-No environment variables are required. The dev server proxies `/ws` to
-`ws://127.0.0.1:8080`; set `GAME_SERVER` to point it somewhere else.
+No environment variables are required for local play. The dev server proxies
+`/ws` to `ws://127.0.0.1:8080`; set `GAME_SERVER` to point it somewhere else. The
+server's own settings are in [Deploying](#deploying).
 
 ## Controls
 
