@@ -1,0 +1,68 @@
+name: node22-patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rewrite the Node 20 pins and assert the tested blobs
+        run: |
+          set -euo pipefail
+          cat > /tmp/patch.cjs <<'EOF'
+          const fs = require("node:fs");
+          const { execFileSync } = require("node:child_process");
+
+          function patch(file, from, to, count) {
+            const before = fs.readFileSync(file, "utf8");
+            const found = before.split(from).length - 1;
+            if (found !== count) {
+              throw new Error(`${file}: expected ${count} of ${JSON.stringify(from)}, found ${found}`);
+            }
+            fs.writeFileSync(file, before.split(from).join(to));
+            console.log(`${file}: ${found} x ${from} -> ${to}`);
+          }
+
+          patch("Dockerfile", "node:20-slim", "node:22-slim", 2);
+          patch("README.md", "node:20-slim", "node:22-slim", 2);
+          patch("README.md", "NODE_VERSION=20", "NODE_VERSION=22", 1);
+          patch("README.md", "Node 18 or newer.", "Node 22 or newer.", 1);
+          patch(".github/workflows/ci.yml", "node-version: 20", "node-version: 22", 1);
+
+          const expected = {
+            Dockerfile: "634642a1ed064408a91d79f9974c46ae1c0fb261",
+            "README.md": "c137581b06539a32df86c915a03ff8a3b5890849",
+            ".github/workflows/ci.yml": "4d9e4145756d4986bc592c9b5defc91b58b3be9c",
+          };
+          for (const [file, want] of Object.entries(expected)) {
+            const got = execFileSync("git", ["hash-object", file]).toString().trim();
+            if (got !== want) throw new Error(`${file}: blob ${got} != tested ${want}`);
+            console.log(`${file} blob ${got}`);
+          }
+          console.log("patched files match the locally verified blobs");
+          EOF
+          node /tmp/patch.cjs
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "neon-sandbox bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add Dockerfile README.md .github/workflows/ci.yml
+          git commit -m "$(cat <<'MSG'
+          Run the container and CI on Node 22
+
+          Node 20 is end-of-life, so the build and runtime images and the CI runner
+          move to 22; the README's Dockerfile block and its Render pin follow.
+
+          🤖 Generated with Codebuff
+          Co-Authored-By: Codebuff <noreply@codebuff.com>
+          MSG
+          )"
+          git push origin HEAD:main
