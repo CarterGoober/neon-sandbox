@@ -11,6 +11,11 @@ in this repository. Nothing is derived from another game's assets.
 WebSockets, plus the milestone-1 bot practice.** Accounts, unlocks and persistence
 are still ahead; see the roadmap at the end.
 
+**Play it in the browser: <https://roblox-rivals-copy-bylw1c.freebuff.site/>** — the
+deployed client build. Practice vs bots runs entirely in your tab; online duels
+need the match server described under [Deploying](#deploying), which is not running
+at that address yet.
+
 ![A red fighter sliding across the white sandbox arena while an opponent trades shots from cover](artifacts/arena.webp)
 
 ![The NEON SANDBOX title card with the control list over a blurred arena](artifacts/start.webp)
@@ -194,9 +199,10 @@ sends a going-away close on `SIGTERM` and exits 0.
 ## Deploying
 
 One Node process serves the built client, the `/ws` socket and `/health`, so any
-host that can keep `npm run server` running behind TLS works. **Nothing is hosted
-yet**: the steps below come from each provider's documentation and have not been
-run against a live account.
+host that can keep `npm run server` running behind TLS works. **Only the client is
+hosted today**: <https://roblox-rivals-copy-bylw1c.freebuff.site/> serves the built
+`dist/` from Cloudflare as static files, so bot practice works there while `/ws`
+has nothing behind it. The steps below have not been run against a live account.
 
 ### Fly.io — free plan, always on
 
@@ -324,8 +330,8 @@ balancer stops sending new players before the process goes away.
   persisted inventory and match history)
 - Unlocks, currency and the loadout screen (milestone 4)
 - Online 2v2 / 5v5 (the room is written for a fixed two-player duel)
-- A hosted instance: the deploy steps above are written but have not been run
-  against a live account (milestone 5)
+- A hosted match server: the public build above is static, so its online duel is
+  not playable until the deploy steps are run against a live account (milestone 5)
 - Server-side anti-cheat beyond input validation (no movement history checks yet)
 
 ## Assets
