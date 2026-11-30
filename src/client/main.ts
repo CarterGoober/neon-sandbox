@@ -35,6 +35,11 @@ const TOKEN_KEY = 'neon.token';
 const PRACTICE_INTERMISSION = 3.4;
 /** How long the camera stays on your own body before spectating takes over. */
 const BURIAL_HOLD_MS = 3000;
+/**
+ * Round-result card. Short on purpose: the grave opens at 0.45 s and the body
+ * starts going under at 0.9 s, so the card is gone before the burial reads.
+ */
+const RESULT_BANNER_MS = 700;
 
 const canvas = document.getElementById('game') as HTMLCanvasElement | null;
 if (!canvas) throw new Error('Game canvas is missing');
@@ -109,7 +114,6 @@ function resetDeathCam(): void {
   deathCam.mateId = null;
   deathCam.yaw = 0;
   deathCam.dist = 0;
-  document.body.classList.remove('dead-cam');
 }
 
 /** Difficulty is chosen in the lobby and applied to every bot of the next match. */
@@ -667,7 +671,7 @@ function handleEvents(events: SimEvent[]): void {
       const team = active.getPlayer(active.localId)?.team ?? 0;
       const title =
         event.winner === -1 ? 'ROUND REPLAY' : event.winner === team ? 'ROUND WON' : 'ROUND LOST';
-      hud.banner(title, `${event.roundWins[0]} — ${event.roundWins[1]}`, 2600);
+      hud.banner(title, `${event.roundWins[0]} — ${event.roundWins[1]}`, RESULT_BANNER_MS);
     } else if (event.type === 'roundStart') {
       // The reset is authoritative: drop any hold so the next death starts its
       // own burial timer and shot instead of inheriting the last round's.
@@ -705,7 +709,7 @@ function frame(nowMs: number): void {
     let cinematic = false;
 
     if (local.alive) {
-      resetDeathCam();
+      if (deathCam.id !== null) resetDeathCam();
       placeCamera(local);
     } else {
       if (deathCam.id !== local.id) {

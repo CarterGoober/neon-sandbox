@@ -16,7 +16,9 @@ export const CAMERA_CLEARANCE = 0.3;
  * A boom squeezed closer than this crops the body at the frame edge, so the
  * placement climbs to a wider shot instead of accepting it.
  */
-const MIN_STANDOFF = 2.2;
+export const MIN_STANDOFF = 2.2;
+/** Boom fraction the burial push-in ends at, so the hold tightens without a cut. */
+export const BURIAL_PUSH_IN = 0.86;
 /** How far along the fallen body the burial shot looks, measured from the feet. */
 const BODY_CENTRE = 0.85;
 
@@ -206,8 +208,8 @@ export function burialShot(
 /**
  * The second half of the burial move: a short push in and up from the opening
  * shot, cleared at death time like the opening shot so the hold never has to
- * re-solve geometry. 0.86 of the boom keeps the body inside the frame even at
- * the 2.2 m minimum standoff.
+ * re-solve geometry. BURIAL_PUSH_IN of the boom keeps the body inside the frame
+ * even at the MIN_STANDOFF floor.
  */
 export function burialPushIn(
   arena: Arena,
@@ -215,9 +217,9 @@ export function burialPushIn(
   clearance = CAMERA_CLEARANCE,
 ): CameraShot {
   const wanted: Vec3 = {
-    x: shot.look.x + (shot.pos.x - shot.look.x) * 0.86,
-    y: shot.look.y + (shot.pos.y - shot.look.y) * 0.86 + 0.12,
-    z: shot.look.z + (shot.pos.z - shot.look.z) * 0.86,
+    x: shot.look.x + (shot.pos.x - shot.look.x) * BURIAL_PUSH_IN,
+    y: shot.look.y + (shot.pos.y - shot.look.y) * BURIAL_PUSH_IN + 0.12,
+    z: shot.look.z + (shot.pos.z - shot.look.z) * BURIAL_PUSH_IN,
   };
   const cleared = clearBoom(arena, shot.look, wanted, clearance);
   return { pos: cleared.pos, look: shot.look };

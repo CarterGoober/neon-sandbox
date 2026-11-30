@@ -2,7 +2,14 @@ import { createSandboxArena } from '../src/shared/arena';
 import type { BotDifficulty } from '../src/shared/bots';
 import { aimAnglesAt, cameraPose, pointInAabb, traceShot } from '../src/shared/combat';
 import { Match } from '../src/shared/match';
-import { CAMERA_CLEARANCE, burialPushIn, burialShot, spectateShot } from '../src/shared/camera';
+import {
+  BURIAL_PUSH_IN,
+  CAMERA_CLEARANCE,
+  MIN_STANDOFF,
+  burialPushIn,
+  burialShot,
+  spectateShot,
+} from '../src/shared/camera';
 import { INTERMISSION_SECONDS, ROUNDS_TO_WIN } from '../src/shared/protocol';
 import { MOVE, stepMovement } from '../src/shared/movement';
 import type { Arena } from '../src/shared/arena';
@@ -772,10 +779,15 @@ function input(partial: Partial<InputFrame>): InputFrame {
       ` (the placement guarantees ${CAMERA_CLEARANCE} m)` +
       (worst < CAMERA_CLEARANCE - 1e-6 ? ` (${worstWhere})` : ''),
   );
+  // The move never goes below the standoff floor, and the push-in shortens the
+  // boom by BURIAL_PUSH_IN, so the closest legal lens-to-subject distance is the
+  // product: anything under it means a shot collapsed onto its subject.
+  const lensFloor = MIN_STANDOFF * BURIAL_PUSH_IN;
   check(
     'death and spectate shots keep a readable standoff',
-    nearestLens >= 1.8,
-    `${nearestLens.toFixed(2)} m closest lens-to-subject over ${placements} shots`,
+    nearestLens >= lensFloor - 1e-6,
+    `${nearestLens.toFixed(2)} m closest lens-to-subject over ${placements} shots` +
+      ` (floor ${lensFloor.toFixed(2)} m)`,
   );
 }
 

@@ -226,12 +226,8 @@ export class CharacterView {
     const under = Math.min(1, Math.max(0, (this.deadFor - 0.9) / 1.5));
     const sink = p.alive ? 0 : under * under * 2.2;
     const piled = p.alive ? 0 : Math.min(1, Math.max(0, (this.deadFor - 1.05) / 1.3));
-    this.mound.scale.y = 0.06 + piled * 0.5;
+    this.mound.scale.y = piled * 0.56;
     this.grave.visible = !p.alive && this.deadFor > 0.45;
-    if (this.grave.visible) {
-      const grow = Math.min(1, (this.deadFor - 0.45) / 0.25);
-      this.grave.scale.set(1, 1, 0.9 + grow * 0.1);
-    }
 
     this.body.rotation.x = -Math.PI * 0.5 * this.death - lean;
     this.body.position.y = (p.sliding ? -0.22 : 0) + bob - this.death * 0.12 - sink;
