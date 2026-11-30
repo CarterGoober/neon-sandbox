@@ -206,10 +206,10 @@ runs continuously for $2.19/month, which fits inside that — and it never sleep
 so a duel is never cut off mid-match.
 
 1. Install `flyctl` and sign in: `fly auth signup` (choose the Free plan).
-2. In the repository root: `fly launch --no-deploy --name neon-sandbox-<you>`.
-   It detects Node and writes a `fly.toml` and a `Dockerfile`.
-3. Replace both with the versions below, and add the `.dockerignore`.
-4. `fly deploy`, then `fly open` — the game is at `https://<app>.fly.dev`.
+2. Change `app` in `fly.toml` (and `primary_region`, if you like) to your own
+   name; the `Dockerfile`, `.dockerignore` and `fly.toml` below are already in
+   the repository, so `fly launch` is not needed.
+3. `fly deploy`, then `fly open` — the game is at `https://<app>.fly.dev`.
 
 The server runs TypeScript directly through `tsx`, which is a dev dependency, so
 the runtime stage installs it too with a plain `npm ci`.
