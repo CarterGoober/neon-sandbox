@@ -26,6 +26,8 @@ const MIME: Record<string, string> = {
 interface Session extends RoomPeer {
   readonly token: string;
   readonly playerId: string;
+  /** Address the session arrived from, used for the per-address queue cap. */
+  readonly ip: string;
   name: string;
   ws: WebSocket | null;
   room: Room | null;
@@ -33,9 +35,28 @@ interface Session extends RoomPeer {
   queuedAt: number;
 }
 
+/** What a load balancer or uptime probe needs to decide the process is healthy. */
+export interface ServerHealth {
+  status: 'ok' | 'shutting_down';
+  uptimeSec: number;
+  protocol: number;
+  connections: number;
+  sessions: number;
+  rooms: number;
+  queued: number;
+}
+
 export interface ServerHandle {
   readonly port: number;
+  /** Stops immediately: sockets are terminated. Safe to call more than once. */
   close(): Promise<void>;
+  /** Stops politely: close frames first, a short drain, then force. */
+  shutdown(reason: string): Promise<void>;
+}
+
+export interface StartServerOptions {
+  /** Client build to serve; defaults to `<cwd>/dist`. */
+  staticDir?: string;
 }
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
@@ -52,6 +73,36 @@ function cleanName(raw: unknown): string {
   if (typeof raw !== 'string') return 'PLAYER';
   const stripped = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, MAX_NAME_LENGTH);
   return stripped.length > 0 ? stripped : 'PLAYER';
+}
+
+/** Reads a positive integer from the environment, falling back on nonsense. */
+function envInt(name: string, fallback: number, min = 1): number {
+  const raw = process.env[name];
+  const value = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  return Number.isFinite(value) && value >= min ? value : fallback;
+}
+
+function envFlag(name: string): boolean {
+  const raw = (process.env[name] ?? '').toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+}
+
+/**
+ * The address a connection is attributed to.
+ *
+ * Behind a proxy every socket comes from the proxy, so per-address caps would
+ * either be useless (one shared bucket) or, if the header were trusted blindly,
+ * trivially bypassed by inventing addresses. The header is therefore only read
+ * when TRUST_PROXY is set, which is a deployment decision, never a guess.
+ */
+function clientIp(req: IncomingMessage, trustProxy: boolean): string {
+  if (trustProxy) {
+    const header = req.headers['x-forwarded-for'];
+    const raw = Array.isArray(header) ? header[0] : header;
+    const first = raw?.split(',')[0]?.trim();
+    if (first && first.length <= 64) return first;
+  }
+  return req.socket.remoteAddress ?? 'unknown';
 }
 
 /**
@@ -90,23 +141,39 @@ function sanitizeInput(raw: unknown): InputFrame | null {
   };
 }
 
-export function startServer(port = Number(process.env.PORT ?? 8080)): Promise<ServerHandle> {
+export function startServer(
+  port = Number(process.env.PORT ?? 8080),
+  options: StartServerOptions = {},
+): Promise<ServerHandle> {
+  const trustProxy = envFlag('TRUST_PROXY');
+  const maxConnectionsPerIp = envInt('MAX_CONNECTIONS_PER_IP', 8);
+  const maxQueuedPerIp = envInt('MAX_QUEUED_PER_IP', 2);
+  const maxQueue = envInt('MAX_QUEUE', 100, 2);
+  const heartbeatMs = envInt('HEARTBEAT_MS', 15_000, 50);
+  const shutdownGraceMs = envInt('SHUTDOWN_GRACE_MS', 3_000, 0);
+  const staticDir = options.staticDir ?? resolve(process.cwd(), 'dist');
+
   const arena = createSandboxArena();
   const byToken = new Map<string, Session>();
   const byPlayer = new Map<string, Session>();
   const queue: Session[] = [];
   const rooms = new Map<string, Room>();
+  /** Live sockets per address, so one client cannot open unbounded sessions. */
+  const connectionsByIp = new Map<string, number>();
+  let closing = false;
+  let closingPromise: Promise<void> | null = null;
 
   const send = (ws: WebSocket | null, message: ServerMessage): void => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify(message));
   };
 
-  const makeSession = (token: string, name: string): Session => {
+  const makeSession = (token: string, name: string, ip: string): Session => {
     const playerId = `p_${randomBytes(6).toString('hex')}`;
     const session: Session = {
       token,
       playerId,
+      ip,
       name,
       ws: null,
       room: null,
@@ -121,6 +188,16 @@ export function startServer(port = Number(process.env.PORT ?? 8080)): Promise<Se
 
   const isLive = (session: Session): boolean =>
     session.ws !== null && session.ws.readyState === WebSocket.OPEN;
+
+  const health = (): ServerHealth => ({
+    status: closing ? 'shutting_down' : 'ok',
+    uptimeSec: Math.round(process.uptime()),
+    protocol: PROTOCOL_VERSION,
+    connections: wss.clients.size,
+    sessions: byPlayer.size,
+    rooms: rooms.size,
+    queued: queue.filter((session) => !session.room && session.queued).length,
+  });
 
   const roomClosed = (room: Room): void => {
     for (const id of room.playerIds()) {
@@ -152,11 +229,16 @@ export function startServer(port = Number(process.env.PORT ?? 8080)): Promise<Se
     console.log(`[room ${id}] ${a.name} (red) vs ${b.name} (cyan)`);
   };
 
-  const pumpQueue = (): void => {
+  /** Drops sessions that queued but are no longer connected. */
+  const pruneQueue = (): void => {
     for (let i = queue.length - 1; i >= 0; i--) {
       const session = queue[i];
       if (!session || !isLive(session) || session.room) queue.splice(i, 1);
     }
+  };
+
+  const pumpQueue = (): void => {
+    pruneQueue();
     while (queue.length >= 2) {
       const a = queue.shift();
       const b = queue.shift();
@@ -165,53 +247,85 @@ export function startServer(port = Number(process.env.PORT ?? 8080)): Promise<Se
     }
   };
 
+  const queuedFrom = (ip: string): number =>
+    queue.filter((session) => !session.room && session.queued && session.ip === ip).length;
+
   const joinQueue = (session: Session): void => {
+    if (closing) {
+      session.send({ t: 'error', message: 'Server is shutting down.' });
+      return;
+    }
     if (session.room || session.queued) return;
+    pruneQueue();
+    if (queue.length >= maxQueue) {
+      session.send({ t: 'error', message: 'Queue is full; try again in a moment.' });
+      return;
+    }
+    if (queuedFrom(session.ip) >= maxQueuedPerIp) {
+      session.send({ t: 'error', message: 'Too many queued connections from this address.' });
+      return;
+    }
     session.queued = true;
     session.queuedAt = Date.now();
     queue.push(session);
     pumpQueue();
   };
 
+  const headers = (contentType: string, cache: string): Record<string, string> => ({
+    'content-type': contentType,
+    'cache-control': cache,
+    'x-content-type-options': 'nosniff',
+  });
+
   const serveStatic = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    if (req.url === '/healthz') {
-      res.writeHead(200, { 'content-type': 'text/plain' });
-      res.end('ok');
-      return;
-    }
-    const dist = resolve(process.cwd(), 'dist');
-    let pathname = '/index.html';
+    let pathname: string;
     try {
       pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname);
     } catch {
-      res.writeHead(400, { 'content-type': 'text/plain' });
+      res.writeHead(400, headers('text/plain; charset=utf-8', 'no-store'));
       res.end('bad path');
       return;
     }
+    if (pathname.includes('\u0000')) {
+      res.writeHead(400, headers('text/plain; charset=utf-8', 'no-store'));
+      res.end('bad path');
+      return;
+    }
+
+    if (pathname === '/health' || pathname === '/healthz') {
+      res.writeHead(closing ? 503 : 200, headers('application/json; charset=utf-8', 'no-store'));
+      res.end(JSON.stringify(health()));
+      return;
+    }
+
     if (pathname === '/') pathname = '/index.html';
-    const file = resolve(dist, `.${pathname}`);
-    if (file !== dist && !file.startsWith(dist + sep)) {
-      res.writeHead(403, { 'content-type': 'text/plain' });
+    // Everything is resolved inside the client build. `..`, encoded separators
+    // and absolute paths all fail this check, so no request can read the server
+    // source or anything else above dist/.
+    const file = resolve(staticDir, `.${pathname}`);
+    if (file !== staticDir && !file.startsWith(staticDir + sep)) {
+      res.writeHead(403, headers('text/plain; charset=utf-8', 'no-store'));
       res.end('forbidden');
       return;
     }
     try {
       const body = await readFile(file);
-      res.writeHead(200, {
-        'content-type': MIME[extname(file)] ?? 'application/octet-stream',
-        'cache-control': pathname.startsWith('/assets/')
-          ? 'public, max-age=31536000, immutable'
-          : 'no-cache',
-      });
+      res.writeHead(
+        200,
+        headers(
+          MIME[extname(file)] ?? 'application/octet-stream',
+          pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+        ),
+      );
       res.end(body);
     } catch {
       // Single-page fallback: every unknown route gets the client shell.
       try {
-        const shell = await readFile(resolve(dist, 'index.html'));
-        res.writeHead(200, { 'content-type': MIME['.html'] });
+        const shell = await readFile(resolve(staticDir, 'index.html'));
+        res.writeHead(200, headers(MIME['.html'] ?? 'text/html; charset=utf-8', 'no-cache'));
         res.end(shell);
       } catch {
-        res.writeHead(503, { 'content-type': 'text/plain' });
+        res.writeHead(503, headers('text/plain; charset=utf-8', 'no-store'));
         res.end('Client build missing. Run "npm run build", or use the Vite dev server on :3000.');
       }
     }
@@ -227,7 +341,20 @@ export function startServer(port = Number(process.env.PORT ?? 8080)): Promise<Se
   const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 8 * 1024 });
   const alive = new WeakMap<WebSocket, boolean>();
 
-  wss.on('connection', (ws: WebSocket) => {
+  wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
+    const ip = clientIp(req, trustProxy);
+    const open = connectionsByIp.get(ip) ?? 0;
+    if (closing || open >= maxConnectionsPerIp) {
+      ws.close(1008, closing ? 'server shutting down' : 'too many connections from this address');
+      return;
+    }
+    connectionsByIp.set(ip, open + 1);
+    ws.on('close', () => {
+      const left = (connectionsByIp.get(ip) ?? 1) - 1;
+      if (left > 0) connectionsByIp.set(ip, left);
+      else connectionsByIp.delete(ip);
+    });
+
     alive.set(ws, true);
     ws.on('pong', () => alive.set(ws, true));
 
@@ -273,7 +400,7 @@ export function startServer(port = Number(process.env.PORT ?? 8080)): Promise<Se
           return;
         }
 
-        session = makeSession(randomBytes(16).toString('hex'), cleanName(message.name));
+        session = makeSession(randomBytes(16).toString('hex'), cleanName(message.name), ip);
         session.ws = ws;
         session.send({
           t: 'welcome',
@@ -331,6 +458,8 @@ export function startServer(port = Number(process.env.PORT ?? 8080)): Promise<Se
     });
   });
 
+  // A peer that stops answering pings is dropped: half-open TCP connections
+  // (a laptop lid, a dead proxy) would otherwise hold a session forever.
   const heartbeat = setInterval(() => {
     for (const ws of wss.clients) {
       if (alive.get(ws) === false) {
@@ -340,7 +469,7 @@ export function startServer(port = Number(process.env.PORT ?? 8080)): Promise<Se
       alive.set(ws, false);
       ws.ping();
     }
-  }, 15_000);
+  }, heartbeatMs);
   heartbeat.unref();
 
   const roomClock = setInterval(() => {
@@ -357,22 +486,59 @@ export function startServer(port = Number(process.env.PORT ?? 8080)): Promise<Se
   }, 1000);
   queueClock.unref();
 
+  /**
+   * One shutdown path for both embedding (tests) and signals. `graceful` sends
+   * a going-away frame so clients can show "server restarting" instead of a
+   * silent drop; either way the timers stop, sockets are forced closed after
+   * the grace window, and the port is released.
+   */
+  const stop = (graceful: boolean): Promise<void> => {
+    if (closingPromise) return closingPromise;
+    closing = true;
+    clearInterval(heartbeat);
+    clearInterval(roomClock);
+    clearInterval(queueClock);
+    closingPromise = new Promise<void>((done) => {
+      for (const ws of wss.clients) {
+        if (graceful) ws.close(1001, 'server shutting down');
+        else ws.terminate();
+      }
+      http.close();
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        if (typeof http.closeAllConnections === 'function') http.closeAllConnections();
+        byToken.clear();
+        byPlayer.clear();
+        queue.length = 0;
+        rooms.clear();
+        connectionsByIp.clear();
+        done();
+      };
+      wss.close(finish);
+      const force = setTimeout(() => {
+        for (const ws of wss.clients) ws.terminate();
+        finish();
+      }, graceful ? shutdownGraceMs : 250);
+      force.unref();
+    });
+    return closingPromise;
+  };
+
   return new Promise((resolvePort) => {
     http.listen(port, '0.0.0.0', () => {
       const address = http.address() as AddressInfo;
-      console.log(`Neon Sandbox server on :${address.port} (ws /ws, protocol v${PROTOCOL_VERSION})`);
+      console.log(
+        `Neon Sandbox server on :${address.port} (ws /ws, protocol v${PROTOCOL_VERSION})`,
+      );
       resolvePort({
         port: address.port,
-        close: () =>
-          new Promise<void>((done) => {
-            clearInterval(roomClock);
-            clearInterval(queueClock);
-            clearInterval(heartbeat);
-            for (const client of wss.clients) client.terminate();
-            wss.close(() => {
-              http.close(() => done());
-            });
-          }),
+        close: () => stop(false),
+        shutdown: (reason: string) => {
+          if (!closingPromise) console.log(`[server] shutting down (${reason})`);
+          return stop(true);
+        },
       });
     });
   });
@@ -380,8 +546,19 @@ export function startServer(port = Number(process.env.PORT ?? 8080)): Promise<Se
 
 const entry = process.argv[1] ? resolve(process.argv[1]) : '';
 if (entry === fileURLToPath(import.meta.url)) {
-  startServer().catch((error: unknown) => {
-    console.error(error);
-    process.exitCode = 1;
-  });
+  startServer()
+    .then((handle) => {
+      const stopOnSignal = (signal: string): void => {
+        void handle.shutdown(signal).then(() => {
+          console.log('[server] stopped');
+          process.exit(0);
+        });
+      };
+      process.once('SIGTERM', () => stopOnSignal('SIGTERM'));
+      process.once('SIGINT', () => stopOnSignal('SIGINT'));
+    })
+    .catch((error: unknown) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
 }
