@@ -53,6 +53,10 @@ function fmt(n: number): string {
   return n.toFixed(3);
 }
 
+function speedOf(p: PlayerState): number {
+  return Math.hypot(p.vel.x, p.vel.z);
+}
+
 // --- Slide vs sprint over the same 0.6s, both from an identical run-up ---
 const WARMUP = 0.3;
 
@@ -71,8 +75,15 @@ const slideDistance = run(
   slideStartTime,
 );
 
-const slideHero = freshPlayer();
-const slideTravelled = run(slideHero, MOVE.slideDuration, (tick) => input({ forward: 1, sprint: true, slide: tick === 0 }));
+// --- A slide cannot be started from a standstill: it needs a run behind it ---
+const standstill = freshPlayer();
+let standstillSlides = 0;
+let st = 0;
+for (let tick = 0; tick < 3; tick++) {
+  st += DT;
+  stepMovement(standstill, input({ forward: 1, sprint: true, slide: true }), flat, DT, st);
+  if (standstill.sliding) standstillSlides++;
+}
 
 // --- Cooldown: slide again immediately after the first ends ---
 const cooldownPlayer = freshPlayer();
@@ -104,23 +115,41 @@ for (let tick = 0; tick < 90; tick++) {
   }
 }
 
-// --- Sprint top speed on flat ground ---
-const speedPlayer = freshPlayer();
-run(speedPlayer, 1.2, () => input({ forward: 1, sprint: true }));
-const topSpeed = Math.hypot(speedPlayer.vel.x, speedPlayer.vel.z);
+// --- Top speed by heading: forward, sideways, backwards (all sprinting) ---
+const forwardPlayer = freshPlayer();
+run(forwardPlayer, 1.2, () => input({ forward: 1, sprint: true }));
+const topSpeed = speedOf(forwardPlayer);
+
+const strafePlayer = freshPlayer();
+run(strafePlayer, 1.2, () => input({ right: 1, sprint: true }));
+const strafeSpeed = speedOf(strafePlayer);
+
+const backPlayer = freshPlayer();
+run(backPlayer, 1.2, () => input({ forward: -1, sprint: true }));
+const backSpeed = speedOf(backPlayer);
 
 const walkPlayer = freshPlayer();
 run(walkPlayer, 1.2, () => input({ forward: 1 }));
-const walkSpeed = Math.hypot(walkPlayer.vel.x, walkPlayer.vel.z);
+const walkSpeed = speedOf(walkPlayer);
+
+const walkStrafePlayer = freshPlayer();
+run(walkStrafePlayer, 1.2, () => input({ right: 1 }));
+const walkStrafeSpeed = speedOf(walkStrafePlayer);
+
+const walkBackPlayer = freshPlayer();
+run(walkBackPlayer, 1.2, () => input({ forward: -1 }));
+const walkBackSpeed = speedOf(walkBackPlayer);
 
 console.log('Neon Sandbox - movement measurements (shared sim, 30 Hz, flat ground)');
 console.log('------------------------------------------------------------------');
 console.log(`sprint distance over ${MOVE.slideDuration}s (from ${WARMUP}s run-up): ${fmt(sprintDistance)} m`);
-console.log(`slide  distance over ${MOVE.slideDuration}s (from ${WARMUP}s run-up): ${fmt(slideDistance)} m  (from standstill: ${fmt(slideTravelled)} m)`);
+console.log(`slide  distance over ${MOVE.slideDuration}s (from ${WARMUP}s run-up): ${fmt(slideDistance)} m`);
 console.log(`slide / sprint ratio: ${fmt(slideDistance / sprintDistance)}x`);
-console.log(`sprint top speed: ${fmt(topSpeed)} m/s   walk top speed: ${fmt(walkSpeed)} m/s`);
+console.log(`sprint speed: forward ${fmt(topSpeed)} m/s   strafe ${fmt(strafeSpeed)} m/s   backpedal ${fmt(backSpeed)} m/s`);
+console.log(`walk   speed: forward ${fmt(walkSpeed)} m/s   strafe ${fmt(walkStrafeSpeed)} m/s   backpedal ${fmt(walkBackSpeed)} m/s`);
 console.log(`jump peak height: ${fmt(peak)} m   airtime: ${fmt(airtime)} s`);
 console.log(`slide cooldown blocks immediate re-slide: ${secondSlideAccepted ? 'NO' : 'yes'}`);
+console.log(`slide from a standstill is refused: ${standstillSlides === 0 ? 'yes' : 'NO'}`);
 console.log(`player heights: standing ${MOVE.standHeight} m, sliding ${MOVE.slideHeight} m`);
 
 if (slideDistance <= sprintDistance) {
@@ -129,6 +158,14 @@ if (slideDistance <= sprintDistance) {
 } else if (secondSlideAccepted) {
   console.error('FAIL: slide cooldown not enforced');
   process.exitCode = 1;
+} else if (standstillSlides > 0) {
+  console.error('FAIL: a slide started without sprint momentum');
+  process.exitCode = 1;
+} else if (!(topSpeed > strafeSpeed && strafeSpeed > backSpeed)) {
+  console.error('FAIL: forward, strafe and backpedal do not have distinct top speeds');
+  console.error('FAIL: forward, strafe and backpedal do not have distinct top speeds');
+  process.exitCode = 1;
 } else {
-  console.log('PASS: slide out-travels sprint over the same time and cannot be chained.');
+  console.log('PASS: the slide out-travels sprint, cannot be chained, cannot be started from a stop,');
+  console.log('      and forward, strafe and backpedal all reach different top speeds.');
 }

@@ -12,14 +12,26 @@ export const MOVE = {
   slideHeight: 1.05,
   walkSpeed: 6.2,
   sprintSpeed: 9.6,
-  groundAccel: 70,
+  /** Running sideways is slower than running straight, backpedalling slower still. */
+  strafeScale: 0.8,
+  backScale: 0.62,
+  /** Push along the heading you already have; reversing uses brakeAccel. */
+  groundAccel: 60,
+  brakeAccel: 100,
   airAccel: 26,
-  friction: 11,
+  friction: 12,
   gravity: 27,
   jumpVelocity: 8.4,
   terminalVelocity: 55,
+  /** Burst ceiling, reached only from full sprint speed. */
   slideSpeed: 16.5,
-  slideEndSpeed: 7.5,
+  /** A slide needs most of a sprint behind it, not a walk-up. */
+  slideMinSpeed: 9,
+  /** How fast the slide bleeds speed, m/s per second. */
+  slideDecel: 15,
+  slideEndSpeed: 6.5,
+  /** Share of the way toward the wish direction per second while sliding. */
+  slideSteerRate: 7,
   slideDuration: 0.6,
   slideCooldown: 1.1,
   stepHeight: 0.55,
@@ -35,6 +47,26 @@ export interface MoveResult {
 
 export function playerHeight(p: PlayerState): number {
   return p.sliding ? MOVE.slideHeight : MOVE.standHeight;
+}
+
+/**
+ * Top ground speed for a heading. Forward gets the full walk or sprint speed,
+ * a sidestep is slower and a backpedal slower still, so changing direction
+ * costs pace instead of letting the body translate sideways at full tilt.
+ */
+function headingSpeed(
+  dirX: number,
+  dirZ: number,
+  forward: { x: number; z: number },
+  sprint: boolean,
+): number {
+  const base = sprint ? MOVE.sprintSpeed : MOVE.walkSpeed;
+  const align = clamp(dirX * forward.x + dirZ * forward.z, -1, 1);
+  const scale =
+    align >= 0
+      ? MOVE.strafeScale + (1 - MOVE.strafeScale) * align
+      : MOVE.strafeScale + (MOVE.backScale - MOVE.strafeScale) * -align;
+  return base * scale;
 }
 
 function approach(value: number, target: number, maxDelta: number): number {
@@ -147,27 +179,55 @@ export function stepMovement(
 
   const flatSpeed = horizontalLength(p.vel);
 
-  if (input.slide && p.onGround && !p.sliding && now >= p.slideReadyAt && flatSpeed > 2.5) {
+  // A slide continues the run that set it up: it needs sprint-speed momentum,
+  // it keeps the direction the player was already travelling, and its burst
+  // scales with that speed. It is no longer a standing 180-degree redirect.
+  if (
+    input.slide &&
+    p.onGround &&
+    !p.sliding &&
+    now >= p.slideReadyAt &&
+    flatSpeed >= MOVE.slideMinSpeed
+  ) {
+    const runX = flatSpeed > 1e-4 ? p.vel.x / flatSpeed : aimForward.x;
+    const runZ = flatSpeed > 1e-4 ? p.vel.z / flatSpeed : aimForward.z;
+    const momentum = clamp(flatSpeed / MOVE.sprintSpeed, 0, 1);
+    const entrySpeed = Math.max(MOVE.slideMinSpeed, MOVE.slideSpeed * momentum);
+
     p.sliding = true;
     p.slideEndsAt = now + MOVE.slideDuration;
     p.slideReadyAt = now + MOVE.slideDuration + MOVE.slideCooldown;
-    const startX = wishLen > 0.3 ? dirX : aimForward.x;
-    const startZ = wishLen > 0.3 ? dirZ : aimForward.z;
-    p.vel.x = startX * MOVE.slideSpeed;
-    p.vel.z = startZ * MOVE.slideSpeed;
+    p.vel.x = runX * entrySpeed;
+    p.vel.z = runZ * entrySpeed;
     result.slideStarted = true;
   }
 
   const height = playerHeight(p);
 
   if (p.sliding) {
-    // Decay from burst speed to a fast exit speed across the slide.
-    const remaining = clamp((p.slideEndsAt - now) / MOVE.slideDuration, 0, 1);
-    const speed = MOVE.slideEndSpeed + (MOVE.slideSpeed - MOVE.slideEndSpeed) * remaining;
+    // Bleed linearly from the speed the run handed the slide down to a fast
+    // exit speed; the slide never speeds the player up past what they carried.
     const velLen = horizontalLength(p.vel);
+    const speed = Math.max(MOVE.slideEndSpeed, velLen - MOVE.slideDecel * dt);
     if (velLen > 1e-4) {
-      p.vel.x = (p.vel.x / velLen) * speed;
-      p.vel.z = (p.vel.z / velLen) * speed;
+      let dirX0 = p.vel.x / velLen;
+      let dirZ0 = p.vel.z / velLen;
+
+      // Light steering: the slide curves toward the wish direction instead of
+      // snapping to it, so the run-up still decides where it ends up.
+      if (wishLen > 0.3) {
+        const blend = clamp(MOVE.slideSteerRate * dt, 0, 1);
+        dirX0 += (dirX - dirX0) * blend;
+        dirZ0 += (dirZ - dirZ0) * blend;
+        const len = Math.hypot(dirX0, dirZ0);
+        if (len > 1e-4) {
+          dirX0 /= len;
+          dirZ0 /= len;
+        }
+      }
+
+      p.vel.x = dirX0 * speed;
+      p.vel.z = dirZ0 * speed;
     }
     if (input.jump) {
       p.sliding = false;
@@ -178,8 +238,11 @@ export function stepMovement(
     }
   } else if (p.onGround) {
     if (wishMag > 0.01) {
-      const targetSpeed = input.sprint ? MOVE.sprintSpeed : MOVE.walkSpeed;
-      const accel = MOVE.groundAccel * dt;
+      const targetSpeed = headingSpeed(dirX, dirZ, aimForward, input.sprint);
+      // Accelerating along the heading you already have is quick; reversing it
+      // costs more, so a 180 plants and turns instead of snapping around.
+      const along = p.vel.x * dirX + p.vel.z * dirZ;
+      const accel = (along < 0 ? MOVE.brakeAccel : MOVE.groundAccel) * dt;
       p.vel.x = approach(p.vel.x, wishX * targetSpeed, accel);
       p.vel.z = approach(p.vel.z, wishZ * targetSpeed, accel);
     } else {
@@ -200,7 +263,7 @@ export function stepMovement(
   } else {
     // Limited air control, no speed gain above the sprint cap.
     const accel = MOVE.airAccel * dt;
-    const targetSpeed = input.sprint ? MOVE.sprintSpeed : MOVE.walkSpeed;
+    const targetSpeed = headingSpeed(dirX, dirZ, aimForward, input.sprint);
     p.vel.x = approach(p.vel.x, wishX * targetSpeed, accel);
     p.vel.z = approach(p.vel.z, wishZ * targetSpeed, accel);
     const cap = Math.max(flatSpeed, MOVE.sprintSpeed);

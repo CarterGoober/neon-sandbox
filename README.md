@@ -66,7 +66,7 @@ server's own settings are in [Deploying](#deploying).
 | --- | --- |
 | `WASD` | Move |
 | `Shift` | Sprint |
-| `Ctrl` / `C` | Slide (burst of speed, low profile, cooldown) |
+| `Ctrl` / `C` | Slide from a sprint (burst of speed, low profile, cooldown) |
 | `Space` | Jump |
 | Mouse | Aim (over-the-shoulder third person) |
 | Left mouse | Fire / swing / use |
@@ -155,14 +155,16 @@ scripts/               headless measurement, simulation and network checks
 
 ```
 sprint distance over 0.6s:            5.760 m
-slide  distance over 0.6s:            7.350 m
-slide / sprint ratio:                 1.276x
-sprint top speed: 9.600 m/s   walk top speed: 6.200 m/s
+slide  distance over 0.6s:            7.050 m
+slide / sprint ratio:                 1.224x
+sprint speed: forward 9.600 m/s   strafe 7.680 m/s   backpedal 5.952 m/s
+walk   speed: forward 6.200 m/s   strafe 4.960 m/s   backpedal 3.844 m/s
 jump peak height: 1.170 m     airtime: 0.567 s
 slide cooldown blocks immediate re-slide: yes
+slide from a standstill is refused: yes
 ```
 
-`npm run smoke` — 13/13 checks pass, including the cover regressions:
+`npm run smoke` — 16/16 checks pass, including the cover and movement regressions:
 
 ```
 PASS  fire rate limited to weapon rpm           10 shots in the first 1.0s (rifle 640 rpm)
@@ -176,6 +178,11 @@ PASS  shot born inside a crate cannot cross it  target none, distance 0.00 m
 PASS  shot origin never starts inside geometry  576 poses tested, 0 inside solids
 PASS  a client that stops sending input stops moving and firing
                                                  walked 2.9 m, then 0.00 m and 0 shots
+PASS  forward, strafe and backpedal have distinct top speeds
+                                                 forward 9.60 > strafe 7.68 > back 5.95 m/s
+PASS  a slide needs sprint momentum to start      0 slides started from a standstill in 0.1s
+PASS  a slide keeps the direction you were running
+                                                 direction retained 1.00, run 9.60 -> slide 16.00 m/s
 ```
 
 `npm run net-smoke` — 33/33 checks pass against the real server. Seventeen cover
@@ -194,7 +201,7 @@ while one that does stays connected; and a spawned server that answers `/health`
 sends a going-away close on `SIGTERM` and exits 0.
 
 `npm run typecheck` is clean under `strict` with `noUnusedLocals`, and
-`npm run build` produces `dist/` (`524 kB` JS, `10.5 kB` CSS before gzip).
+`npm run build` produces `dist/` (`525 kB` JS, `10.8 kB` CSS before gzip).
 
 ## Deploying
 

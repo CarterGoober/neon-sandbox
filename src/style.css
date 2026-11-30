@@ -165,27 +165,58 @@ canvas#game {
   transform: translate(-50%, -50%);
 }
 
+/*
+ * Four-arm reticle: one stroke above, below, left and right of a clear centre,
+ * so the aim point itself is never covered. Each .ch is a zero-size anchor at
+ * the centre and its two pseudo-elements are the mirrored arms.
+ */
 #crosshair .ch {
   position: absolute;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
   transition: transform 60ms ease;
 }
 
-#crosshair .ch.h {
-  left: 50%;
-  top: 0;
-  width: 2px;
-  height: 9px;
-  margin-left: -1px;
+#crosshair .ch::before,
+#crosshair .ch::after {
+  content: '';
+  position: absolute;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
 }
 
-#crosshair .ch.v {
-  top: 50%;
-  left: 0;
+/* Vertical pair: 7px arms with a 5px gap either side of the centre. */
+#crosshair .ch.h::before,
+#crosshair .ch.h::after {
+  left: -1px;
+  width: 2px;
+  height: 7px;
+}
+
+#crosshair .ch.h::before {
+  bottom: 5px;
+}
+
+#crosshair .ch.h::after {
+  top: 5px;
+}
+
+/* Horizontal pair, same geometry rotated onto the other axis. */
+#crosshair .ch.v::before,
+#crosshair .ch.v::after {
+  top: -1px;
   height: 2px;
-  width: 9px;
-  margin-top: -1px;
+  width: 7px;
+}
+
+#crosshair .ch.v::before {
+  right: 5px;
+}
+
+#crosshair .ch.v::after {
+  left: 5px;
 }
 
 #crosshair.fire .ch {

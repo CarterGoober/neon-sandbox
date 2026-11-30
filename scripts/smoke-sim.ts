@@ -1,7 +1,9 @@
 import { createSandboxArena } from '../src/shared/arena';
 import { aimAnglesAt, cameraPose, pointInAabb, traceShot } from '../src/shared/combat';
 import { Match } from '../src/shared/match';
-import type { InputFrame, Vec3 } from '../src/shared/types';
+import { stepMovement } from '../src/shared/movement';
+import type { Arena } from '../src/shared/arena';
+import type { InputFrame, PlayerState, Vec3 } from '../src/shared/types';
 
 /**
  * Headless checks against the authoritative simulation (no browser):
@@ -214,6 +216,76 @@ function input(partial: Partial<InputFrame>): InputFrame {
     'a client that stops sending input stops moving and firing',
     walked > 1 && drift < 0.1 && shots === 0,
     `walked ${walked.toFixed(1)} m, then ${drift.toFixed(2)} m and ${shots} shots over the next second`,
+  );
+}
+
+// --- Scenario E: movement is direction-aware and a slide keeps the run ---
+{
+  const flat: Arena = {
+    ...createSandboxArena(),
+    solids: [{ min: { x: -80, y: -2, z: -80 }, max: { x: 80, y: 0, z: 80 } }],
+  };
+
+  const fresh = (): PlayerState => {
+    const match = new Match(flat, 5);
+    const p = match.addPlayer({ id: 'runner', name: 'RUNNER', team: 0 });
+    p.pos = { x: 0, y: 0, z: 0 };
+    p.vel = { x: 0, y: 0, z: 0 };
+    p.yaw = 0;
+    return p;
+  };
+  const drive = (p: PlayerState, ticks: number, frame: Partial<InputFrame>, from = 0): number => {
+    let t = from;
+    for (let i = 0; i < ticks; i++) {
+      t += DT;
+      stepMovement(p, input(frame), flat, DT, t);
+    }
+    return t;
+  };
+  const speedOf = (p: PlayerState): number => Math.hypot(p.vel.x, p.vel.z);
+
+  // 1.2 s is long enough to settle on the top speed for each heading.
+  const forward = fresh();
+  drive(forward, 36, { forward: 1, sprint: true });
+  const sideways = fresh();
+  drive(sideways, 36, { right: 1, sprint: true });
+  const backwards = fresh();
+  drive(backwards, 36, { forward: -1, sprint: true });
+  check(
+    'forward, strafe and backpedal have distinct top speeds',
+    speedOf(forward) > speedOf(sideways) && speedOf(sideways) > speedOf(backwards) && speedOf(backwards) > 0,
+    `forward ${speedOf(forward).toFixed(2)} > strafe ${speedOf(sideways).toFixed(2)} > back ${speedOf(backwards).toFixed(2)} m/s`,
+  );
+
+  // Holding slide from a standstill must never start one: the burst is earned.
+  const standstill = fresh();
+  let easySlides = 0;
+  for (let i = 0; i < 3; i++) {
+    stepMovement(standstill, input({ forward: 1, sprint: true, slide: true }), flat, DT, (i + 1) * DT);
+    if (standstill.sliding) easySlides++;
+  }
+  check(
+    'a slide needs sprint momentum to start',
+    easySlides === 0,
+    `${easySlides} slides started from a standstill in 0.1s (speed ${speedOf(standstill).toFixed(2)} m/s)`,
+  );
+
+  // Sprint for 0.4 s, then hold the opposite direction and slide on that tick:
+  // the slide must keep travelling the way the run was going.
+  const runner = fresh();
+  const t = drive(runner, 12, { forward: 1, sprint: true });
+  const runDir = { x: runner.vel.x, z: runner.vel.z };
+  const runSpeed = speedOf(runner);
+  stepMovement(runner, input({ forward: 1, sprint: true, yaw: Math.PI, slide: true }), flat, DT, t + DT);
+  const slideSpeed = speedOf(runner);
+  const kept =
+    runSpeed > 1e-4 && slideSpeed > 1e-4
+      ? (runner.vel.x * runDir.x + runner.vel.z * runDir.z) / (runSpeed * slideSpeed)
+      : 0;
+  check(
+    'a slide keeps the direction you were running',
+    runner.sliding && kept > 0.9 && slideSpeed > runSpeed,
+    `direction retained ${kept.toFixed(2)}, run ${runSpeed.toFixed(2)} -> slide ${slideSpeed.toFixed(2)} m/s`,
   );
 }
 
