@@ -1,7 +1,7 @@
 import { createSandboxArena } from '../src/shared/arena';
 import { aimAnglesAt, cameraPose, pointInAabb, traceShot } from '../src/shared/combat';
 import { Match } from '../src/shared/match';
-import { stepMovement } from '../src/shared/movement';
+import { MOVE, stepMovement } from '../src/shared/movement';
 import type { Arena } from '../src/shared/arena';
 import type { InputFrame, PlayerState, Vec3 } from '../src/shared/types';
 
@@ -286,6 +286,29 @@ function input(partial: Partial<InputFrame>): InputFrame {
     'a slide keeps the direction you were running',
     runner.sliding && kept > 0.9 && slideSpeed > runSpeed,
     `direction retained ${kept.toFixed(2)}, run ${runSpeed.toFixed(2)} -> slide ${slideSpeed.toFixed(2)} m/s`,
+  );
+
+  // The gate sits between a sprint strafe (8.45 m/s) and a sprint backpedal
+  // (5.95 m/s), so running sideways still earns a slide while retreating never
+  // does. This pins the 8.16 m/s threshold from both sides.
+  const strafing = fresh();
+  const strafeT = drive(strafing, 36, { right: 1, sprint: true });
+  const strafeRun = speedOf(strafing);
+  stepMovement(strafing, input({ right: 1, sprint: true, slide: true }), flat, DT, strafeT + DT);
+  check(
+    'a full sprint strafe can slide',
+    strafing.sliding && strafeRun >= MOVE.slideMinSpeed,
+    `strafe ${strafeRun.toFixed(2)} m/s vs gate ${MOVE.slideMinSpeed.toFixed(2)}, sliding ${strafing.sliding}`,
+  );
+
+  const retreating = fresh();
+  const retreatT = drive(retreating, 36, { forward: -1, sprint: true });
+  const retreatRun = speedOf(retreating);
+  stepMovement(retreating, input({ forward: -1, sprint: true, slide: true }), flat, DT, retreatT + DT);
+  check(
+    'a sprint backpedal cannot slide',
+    !retreating.sliding && retreatRun < MOVE.slideMinSpeed,
+    `backpedal ${retreatRun.toFixed(2)} m/s vs gate ${MOVE.slideMinSpeed.toFixed(2)}, sliding ${retreating.sliding}`,
   );
 }
 

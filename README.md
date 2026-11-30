@@ -164,7 +164,7 @@ slide cooldown blocks immediate re-slide: yes
 slide from a standstill is refused: yes
 ```
 
-`npm run smoke` — 16/16 checks pass, including the cover and movement regressions:
+`npm run smoke` — 18/18 checks pass, including the cover and movement regressions:
 
 ```
 PASS  fire rate limited to weapon rpm           10 shots in the first 1.0s (rifle 640 rpm)
@@ -183,6 +183,8 @@ PASS  forward, strafe and backpedal have distinct top speeds
 PASS  a slide needs sprint momentum to start      0 slides started from a standstill in 0.1s
 PASS  a slide keeps the direction you were running
                                                  direction retained 1.00, run 9.60 -> slide 16.07 m/s
+PASS  a full sprint strafe can slide             strafe 8.45 m/s vs gate 8.16, sliding true
+PASS  a sprint backpedal cannot slide            backpedal 5.95 m/s vs gate 8.16, sliding false
 ```
 
 `npm run net-smoke` — 33/33 checks pass against the real server. Seventeen cover

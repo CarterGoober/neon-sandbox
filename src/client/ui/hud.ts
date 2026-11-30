@@ -115,9 +115,15 @@ export class Hud {
     this.healthValue.textContent = String(Math.ceil(hp));
     this.regenHint.classList.toggle('on', p.alive && hp < 100 && now - p.lastDamageAt >= MOVE.regenDelay);
 
+    // One continuous charge from slide start to ready. The slide fills the bar
+    // toward the cooldown and the cooldown keeps filling from the same point,
+    // so the bar no longer snaps back when the slide hands over.
     const slideTotal = MOVE.slideDuration + MOVE.slideCooldown;
-    const ready = p.sliding ? 1 - clamp((p.slideEndsAt - now) / MOVE.slideDuration, 0, 1) : clamp(1 - (p.slideReadyAt - now) / slideTotal, 0, 1);
-    this.slideFill.style.width = `${(p.sliding ? 1 - ready : ready) * 100}%`;
+    const slideStartedAt = p.slideEndsAt - MOVE.slideDuration;
+    const slideCharge = p.sliding
+      ? clamp((now - slideStartedAt) / slideTotal, 0, 1)
+      : clamp(1 - (p.slideReadyAt - now) / slideTotal, 0, 1);
+    this.slideFill.style.width = `${slideCharge * 100}%`;
     this.slideMeter.classList.toggle('ready', !p.sliding && p.slideReadyAt <= now);
 
     this.vignette.style.opacity = String(Math.min(0.52, this.damageFlash * 0.62 + (p.alive && hp <= 30 ? 0.1 : 0)));
