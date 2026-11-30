@@ -2,8 +2,10 @@
 set -euo pipefail
 
 python3 - <<'PY'
-path = 'README.md'
-s = open(path).read()
+import pathlib
+
+readme = pathlib.Path('README.md')
+s = readme.read_text()
 
 old = (
     '1. Install `flyctl` and sign in: `fly auth signup` (choose the Free plan).\n'
@@ -21,14 +23,16 @@ new = (
 )
 assert s.count(old) == 1, ('expected one match', s.count(old))
 s = s.replace(old, new)
-open(path, 'w').write(s)
+readme.write_text(s)
 print('README updated', len(s.encode()), 'bytes')
-PY
 
-# the three files in the repository are exactly the blocks the README shows
-for pair in "dockerfile:Dockerfile" "gitignore:.dockerignore" "toml:fly.toml"; do
-  lang=${pair%%:*}; file=${pair##*:}
-  awk -v lang="```$lang" '$0==lang{f=1;next} /^```$/{if(f)exit} f' README.md > "/tmp/$file.block"
-  cmp "/tmp/$file.block" "$file"
-  echo "$file matches its README block"
-done
+# The three files in the repository must be exactly the blocks the README shows.
+for lang, name in [('dockerfile', 'Dockerfile'), ('gitignore', '.dockerignore'), ('toml', 'fly.toml')]:
+    opener = '`' * 3 + lang + '\n'
+    start = s.index(opener) + len(opener)
+    end = s.index('\n' + '`' * 3, start)
+    block = s[start:end] + '\n'
+    target = pathlib.Path(name).read_text()
+    assert block == target, name + ' differs from its README block'
+    print(name, 'matches its README block')
+PY
