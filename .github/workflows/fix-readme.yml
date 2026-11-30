@@ -1,0 +1,27 @@
+name: fix readme
+
+on:
+  push:
+    paths:
+      - .github/workflows/fix-readme.yml
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash .github/fix-readme.sh
+      - name: Verify and commit
+        run: |
+          set -euo pipefail
+          echo "README blob: $(git hash-object README.md)"
+          test "$(git hash-object README.md)" = "837eaf7bb032341a0aed1982e2b457f987d2e7fa"
+          git config user.name CarterGoober
+          git config user.email cartertc11@gmail.com
+          git rm -q .github/fix-readme.sh .github/workflows/fix-readme.yml
+          git add README.md
+          git commit -qm "Point the Fly steps at the files that now ship"
+          git push
