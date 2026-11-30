@@ -89,6 +89,7 @@ canvas#game {
   padding: 2px 7px;
   font-size: 9px;
   letter-spacing: 0.18em;
+  white-space: nowrap;
   color: rgba(255, 255, 255, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 2px;
@@ -465,16 +466,23 @@ canvas#game {
   }
 }
 
-/* Respawn */
+/* No reticle or slide meter while the camera is on a body or a teammate. */
+body.dead-cam #crosshair,
+body.dead-cam #slide-meter {
+  display: none;
+}
+
+/* Death / spectate status: a small pill low on screen, so the burial shot and
+   the teammate you are watching both stay readable. */
 #respawn {
   position: absolute;
   left: 50%;
-  top: 34%;
-  transform: translate(-50%, -50%);
+  bottom: 20%;
+  transform: translateX(-50%);
   text-align: center;
-  padding: 22px 40px;
-  background: rgba(14, 12, 16, 0.6);
-  border: 1px solid rgba(255, 47, 77, 0.4);
+  padding: 7px 16px;
+  background: rgba(14, 12, 16, 0.55);
+  border: 1px solid rgba(255, 47, 77, 0.35);
   border-radius: 3px;
   backdrop-filter: blur(6px);
 }
@@ -483,19 +491,12 @@ canvas#game {
   display: none;
 }
 
-#respawn .big {
-  font-size: 30px;
-  font-weight: 700;
-  color: var(--red);
-  letter-spacing: 0.16em;
-  text-shadow: 0 0 22px rgba(255, 47, 77, 0.6);
-}
-
 #respawn .sub {
-  margin-top: 8px;
-  font-size: 10px;
-  color: rgba(255, 255, 255, 0.6);
-  letter-spacing: 0.22em;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.82);
+  letter-spacing: 0.24em;
+  white-space: nowrap;
 }
 
 /* Round transitions: a short, loud banner between rounds. */

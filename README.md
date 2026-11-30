@@ -187,11 +187,18 @@ rather than in any one transport.
   seconds - the burial beat - and only then cuts to a living teammate, whose
   third-person view you watch until the reset. If nobody is left standing, the
   camera keeps the grave in frame instead of staring at a wall. The HUD line reads
-  `BURIED 3`, `ELIMINATED` or `SPECTATING <name>`.
+  `BURIED 3`, `ELIMINATED` or `SPECTATING <name>`, and the aim reticle and slide
+  meter are hidden while it is up.
 
-The death camera leans in from just over the body; the spectator camera is a wider
-orbit around the teammate. Both are pure camera placement, so they work from every
-transport without touching the simulation.
+The death camera frames the middle of the fallen body (it topples forward from the
+feet), picked from ten sides around the corpse so nobody stands between the lens
+and the body, and it climbs to a steeper look-down when someone is on top of it.
+The spectator camera is a wider over-the-shoulder orbit around the teammate, so you
+see what they are aiming at instead of a close-up of their back. Both walk their boom
+out from the body and stop before the first wall, crate or dais - a death hard against
+cover pulls the camera in or lifts it overhead rather than ending up inside geometry.
+They are pure camera placement, so they work from every transport without touching
+the simulation.
 
 ### Bots
 

@@ -140,7 +140,7 @@ export class Hud {
     this.scoreCyan.textContent = String(wins[1]);
     this.roundLabel.textContent =
       phase === 'intermission'
-        ? `NEXT ROUND ${Math.max(1, Math.ceil(endsIn))}`
+        ? `NEXT ${Math.max(1, Math.ceil(endsIn))}S`
         : phase === 'over'
           ? 'FINAL'
           : `ROUND ${round}`;
