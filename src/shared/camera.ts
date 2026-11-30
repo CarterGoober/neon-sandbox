@@ -109,11 +109,13 @@ function orbit(
 
   // Keep the low shot whenever it fits; only climb when a wall or crate
   // actually squeezes it, so a normal death still reads as a body on the floor.
+  // The last resort is dead vertical: nothing can be between a point in free
+  // space and the sky, so no corner can squeeze the lens into the subject.
   let best = boom(radius, lift);
   if (best.reach < 0.9 || best.dist < MIN_STANDOFF) {
     for (const [r, h] of [
       [radius * 0.55, lift + 1.2],
-      [0.3, 3.3],
+      [0, 3.4],
     ] as const) {
       const alt = boom(r, h);
       if (alt.dist > best.dist) best = alt;
@@ -134,6 +136,7 @@ function burialAngle(
   players: PlayerState[],
   focus: Vec3,
   radius: number,
+  lift: number,
   clearance: number,
 ): number {
   const base = body.yaw + 0.4;
@@ -155,7 +158,8 @@ function burialAngle(
       const dz = p.pos.z - (focus.z + vz * hold);
       score += Math.min(Math.hypot(dx, dz), 2.5);
     }
-    const cleared = clearBoom(arena, focus, { x: cx, y: focus.y + 1.55, z: cz }, clearance);
+    // Score the side against the boom actually used, not a different height.
+    const cleared = clearBoom(arena, focus, { x: cx, y: focus.y + lift, z: cz }, clearance);
     if (cleared.reach < 0.85) score -= 5;
     if (score > best) {
       best = score;
@@ -195,8 +199,39 @@ export function burialShot(
   const over = nearestPlayer(body, players) < 2.5;
   const radius = over ? 1.6 : 2.5;
   const lift = over ? 2.9 : 1.55;
-  const angle = burialAngle(arena, body, players, focus, radius, clearance);
+  const angle = burialAngle(arena, body, players, focus, radius, lift, clearance);
   return orbit(arena, focus, angle, radius, lift, clearance);
+}
+
+/**
+ * The second half of the burial move: a short push in and up from the opening
+ * shot, cleared at death time like the opening shot so the hold never has to
+ * re-solve geometry. 0.86 of the boom keeps the body inside the frame even at
+ * the 2.2 m minimum standoff.
+ */
+export function burialPushIn(
+  arena: Arena,
+  shot: CameraShot,
+  clearance = CAMERA_CLEARANCE,
+): CameraShot {
+  const wanted: Vec3 = {
+    x: shot.look.x + (shot.pos.x - shot.look.x) * 0.86,
+    y: shot.look.y + (shot.pos.y - shot.look.y) * 0.86 + 0.12,
+    z: shot.look.z + (shot.pos.z - shot.look.z) * 0.86,
+  };
+  const cleared = clearBoom(arena, shot.look, wanted, clearance);
+  return { pos: cleared.pos, look: shot.look };
+}
+
+/** Linear blend between two latched shots, for a move that cannot snap. */
+export function mixShots(a: CameraShot, b: CameraShot, t: number): CameraShot {
+  const k = Math.min(1, Math.max(0, t));
+  const mix = (p: Vec3, q: Vec3): Vec3 => ({
+    x: p.x + (q.x - p.x) * k,
+    y: p.y + (q.y - p.y) * k,
+    z: p.z + (q.z - p.z) * k,
+  });
+  return { pos: mix(a.pos, b.pos), look: mix(a.look, b.look) };
 }
 
 /**

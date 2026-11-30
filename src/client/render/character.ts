@@ -35,6 +35,8 @@ const HEAD_Y = 1.63;
 export class CharacterView {
   readonly root = new THREE.Group();
   private readonly body = new THREE.Group();
+  private readonly grave = new THREE.Group();
+  private readonly mound: THREE.Mesh;
   private readonly legL = new THREE.Group();
   private readonly legR = new THREE.Group();
   private readonly armL = new THREE.Group();
@@ -47,6 +49,8 @@ export class CharacterView {
   private phase = 0;
   private death = 0;
   private recoil = 0;
+  /** Seconds spent fallen; drives the grave plot and the body sinking under. */
+  private deadFor = 0;
 
   constructor(palette: TeamPalette) {
     const skin = new THREE.MeshStandardMaterial({
@@ -118,6 +122,63 @@ export class CharacterView {
     this.body.add(this.hand);
 
     this.root.add(this.body);
+
+    // Turned-earth plot with a neon rim. It hangs off the root, not the body, so
+    // it stays on the floor while the body sinks through it.
+    const earth = new THREE.MeshStandardMaterial({ color: 0x2f2328, roughness: 0.98, metalness: 0.02 });
+    const soil = new THREE.MeshStandardMaterial({ color: 0x1d1418, roughness: 1 });
+    const fresh = new THREE.MeshStandardMaterial({ color: 0x4a373d, roughness: 0.96, metalness: 0.02 });
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: palette.accent,
+      emissive: palette.accent,
+      emissiveIntensity: 0.55,
+      roughness: 0.5,
+    });
+    this.materials.push(earth, soil, fresh, rimMat);
+
+    const plot = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.05, 2.2), earth);
+    plot.position.set(0, 0.025, -0.95);
+    plot.receiveShadow = true;
+    this.grave.add(plot);
+
+    // Soil piles up over the body as it goes under, so the burial reads as
+    // digging rather than the corpse simply fading out.
+    const moundGeo = new THREE.BoxGeometry(0.94, 1, 1.9);
+    moundGeo.translate(0, 0.5, 0);
+    this.mound = new THREE.Mesh(moundGeo, fresh);
+    this.mound.position.set(0, 0.05, -0.95);
+    this.mound.scale.y = 0;
+    this.mound.castShadow = true;
+    this.mound.receiveShadow = true;
+    this.grave.add(this.mound);
+
+    // Clods of dug soil break up the flat rectangle from the death camera.
+    for (const [x, z, s] of [
+      [-0.28, -0.35, 0.2],
+      [0.24, -0.62, 0.16],
+      [-0.14, -1.05, 0.22],
+      [0.3, -1.4, 0.18],
+      [-0.26, -1.72, 0.15],
+      [0.12, -1.94, 0.19],
+    ] as const) {
+      const clod = new THREE.Mesh(new THREE.BoxGeometry(s, 0.07, s * 0.8), soil);
+      clod.position.set(x, 0.055, z);
+      clod.rotation.y = x * 2.1 + z;
+      clod.castShadow = true;
+      this.grave.add(clod);
+    }
+
+    const rim = (w: number, d: number, x: number, z: number): void => {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.025, d), rimMat);
+      strip.position.set(x, 0.052, z);
+      this.grave.add(strip);
+    };
+    rim(0.04, 2.2, -0.5, -0.95);
+    rim(0.04, 2.2, 0.5, -0.95);
+    rim(1.04, 0.04, 0, 0.15);
+    rim(1.04, 0.04, 0, -2.05);
+    this.grave.visible = false;
+    this.root.add(this.grave);
   }
 
   setWeapon(id: string): void {
@@ -160,8 +221,20 @@ export class CharacterView {
     const lean = p.sliding ? 0.24 : p.onGround ? Math.min(0.15, speed * 0.014) : 0.04;
     const bob = moving ? Math.abs(Math.sin(this.phase)) * 0.035 : Math.sin(this.phase) * 0.012;
 
+    // The burial beat: topple, plot appears, then the body goes under the floor.
+    this.deadFor = p.alive ? 0 : this.deadFor + dt;
+    const under = Math.min(1, Math.max(0, (this.deadFor - 0.9) / 1.5));
+    const sink = p.alive ? 0 : under * under * 2.2;
+    const piled = p.alive ? 0 : Math.min(1, Math.max(0, (this.deadFor - 1.05) / 1.3));
+    this.mound.scale.y = 0.06 + piled * 0.5;
+    this.grave.visible = !p.alive && this.deadFor > 0.45;
+    if (this.grave.visible) {
+      const grow = Math.min(1, (this.deadFor - 0.45) / 0.25);
+      this.grave.scale.set(1, 1, 0.9 + grow * 0.1);
+    }
+
     this.body.rotation.x = -Math.PI * 0.5 * this.death - lean;
-    this.body.position.y = (p.sliding ? -0.22 : 0) + bob - this.death * 0.12;
+    this.body.position.y = (p.sliding ? -0.22 : 0) + bob - this.death * 0.12 - sink;
     this.head.rotation.x = clamp(p.pitch * 0.7, -0.55, 0.55) * (1 - this.death);
 
     if (p.sliding) {

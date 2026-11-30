@@ -16,7 +16,14 @@ import type { Link } from './net/link';
 import type { Transport } from './net/transport';
 import { GameAudio } from './audio';
 import { cameraPose, eyePosition, muzzlePosition } from '../shared/combat';
-import { burialShot, spectateAngle, spectateShot, type CameraShot } from '../shared/camera';
+import {
+  burialPushIn,
+  burialShot,
+  mixShots,
+  spectateAngle,
+  spectateShot,
+  type CameraShot,
+} from '../shared/camera';
 import { clamp, rightFromYaw } from '../shared/math';
 import type { PlayerState, SimEvent } from '../shared/types';
 
@@ -79,12 +86,31 @@ let wasGrounded = true;
 let botDifficulty: BotDifficulty = 'medium';
 let practiceFormat: '1v1' | '2v2' = '2v2';
 /** Corpse we are holding the camera on, and when the burial beat ends. */
-let bodyCamId: string | null = null;
-let bodyCamUntil = 0;
-/** The burial shot, latched once when the death starts and never re-aimed. */
-let burial: CameraShot | null = null;
-let spectateId: string | null = null;
-let spectateYaw = 0;
+/**
+ * Everything the death camera latches, in one object so a reset cannot miss a
+ * field. `from` and `to` are both cleared when the death starts: the hold just
+ * blends between them and never re-solves geometry, so it cannot snap.
+ */
+const deathCam = {
+  id: null as string | null,
+  until: 0,
+  from: null as CameraShot | null,
+  to: null as CameraShot | null,
+  mateId: null as string | null,
+  yaw: 0,
+  dist: 0,
+};
+
+function resetDeathCam(): void {
+  deathCam.id = null;
+  deathCam.until = 0;
+  deathCam.from = null;
+  deathCam.to = null;
+  deathCam.mateId = null;
+  deathCam.yaw = 0;
+  deathCam.dist = 0;
+  document.body.classList.remove('dead-cam');
+}
 
 /** Difficulty is chosen in the lobby and applied to every bot of the next match. */
 function setDifficulty(next: BotDifficulty): void {
@@ -211,8 +237,8 @@ function placeCamera(local: PlayerState): void {
   view.camera.position.set(pose.origin.x, pose.origin.y, pose.origin.z);
   view.camera.rotation.set(local.pitch, local.yaw, 0);
 
-  // When a wall squeezes the camera onto the shoulder, hide our own model so
-  // the view does not end up inside the character.
+  // When a wall squeezes the camera in, hide our own model: at anything under
+  // an arm's length it fills the corner of the frame as a giant red limb.
   const eye = eyePosition(local);
   const camDistance = Math.hypot(
     pose.origin.x - eye.x,
@@ -220,7 +246,7 @@ function placeCamera(local: PlayerState): void {
     pose.origin.z - eye.z,
   );
   const self = characterViews.get(local.id);
-  if (self) self.root.visible = camDistance > 1.15;
+  if (self) self.root.visible = camDistance > 1.55;
 }
 
 function applyShot(shot: CameraShot): void {
@@ -251,11 +277,7 @@ function activate(next: Transport): void {
   shake = 0;
   recoil = 0;
   fov = BASE_FOV;
-  bodyCamId = null;
-  bodyCamUntil = 0;
-  burial = null;
-  spectateId = null;
-  document.body.classList.remove('dead-cam');
+  resetDeathCam();
 }
 
 function hideResult(): void {
@@ -649,10 +671,7 @@ function handleEvents(events: SimEvent[]): void {
     } else if (event.type === 'roundStart') {
       // The reset is authoritative: drop any hold so the next death starts its
       // own burial timer and shot instead of inheriting the last round's.
-      bodyCamId = null;
-      bodyCamUntil = 0;
-      burial = null;
-      spectateId = null;
+      resetDeathCam();
       hud.banner(`ROUND ${event.round}`, '', 1500);
     }
   }
@@ -686,38 +705,57 @@ function frame(nowMs: number): void {
     let cinematic = false;
 
     if (local.alive) {
-      bodyCamId = null;
-      bodyCamUntil = 0;
-      burial = null;
-      spectateId = null;
+      resetDeathCam();
       placeCamera(local);
     } else {
-      if (bodyCamId !== local.id) {
-        bodyCamId = local.id;
-        bodyCamUntil = nowMs + BURIAL_HOLD_MS;
-        // Latch the shot the moment the death starts: the side and framing must
-        // not move while the burial beat plays, even if the killer circles the
-        // body. Re-aiming every frame is what made the shot snap.
-        burial = burialShot(arena, local, states);
+      if (deathCam.id !== local.id) {
+        deathCam.id = local.id;
+        deathCam.until = nowMs + BURIAL_HOLD_MS;
+        // Both halves of the burial move are solved now, against the geometry as
+        // it is at death: the hold only blends between them.
+        const opening = burialShot(arena, local, states);
+        deathCam.from = opening;
+        deathCam.to = burialPushIn(arena, opening);
       }
       const mate = states.find((p) => p.alive && p.team === local.team && p.id !== local.id);
-      if (nowMs < bodyCamUntil || !mate) {
-        if (burial) applyShot(burial);
+      const { from, to } = deathCam;
+      if (nowMs < deathCam.until || !mate || !from || !to) {
+        if (from && to) {
+          const held = Math.min(1, Math.max(0, 1 - (deathCam.until - nowMs) / BURIAL_HOLD_MS));
+          applyShot(mixShots(from, to, held * held * (3 - 2 * held)));
+        }
         const own = characterViews.get(local.id);
         if (own) own.root.visible = true;
         status =
-          nowMs < bodyCamUntil
-            ? `BURIED · ${Math.max(1, Math.ceil((bodyCamUntil - nowMs) / 1000))}`
+          nowMs < deathCam.until
+            ? `BURIED · ${Math.max(1, Math.ceil((deathCam.until - nowMs) / 1000))}`
             : 'ELIMINATED';
         cinematic = true;
       } else {
-        // The side is latched per teammate too, so the orbit does not flip as
-        // they turn; the boom still re-clears as they move.
-        if (spectateId !== mate.id) {
-          spectateId = mate.id;
-          spectateYaw = spectateAngle(mate);
+        // Side latched per teammate so the orbit does not flip as they turn. The
+        // boom is allowed to ease outwards but snaps inwards, which keeps it out
+        // of walls while removing the jump when they walk away from cover.
+        if (deathCam.mateId !== mate.id) {
+          deathCam.mateId = mate.id;
+          deathCam.yaw = spectateAngle(mate);
+          deathCam.dist = 0;
         }
-        applyShot(spectateShot(arena, mate, spectateYaw));
+        const shot = spectateShot(arena, mate, deathCam.yaw);
+        const reach = Math.hypot(
+          shot.pos.x - shot.look.x,
+          shot.pos.y - shot.look.y,
+          shot.pos.z - shot.look.z,
+        );
+        deathCam.dist = deathCam.dist === 0 ? reach : Math.min(reach, deathCam.dist + dt * 9);
+        const k = reach > 1e-4 ? deathCam.dist / reach : 0;
+        applyShot({
+          pos: {
+            x: shot.look.x + (shot.pos.x - shot.look.x) * k,
+            y: shot.look.y + (shot.pos.y - shot.look.y) * k,
+            z: shot.look.z + (shot.pos.z - shot.look.z) * k,
+          },
+          look: shot.look,
+        });
         status = `SPECTATING · ${mate.name}`;
         cinematic = true;
       }

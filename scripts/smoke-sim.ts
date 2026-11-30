@@ -2,7 +2,7 @@ import { createSandboxArena } from '../src/shared/arena';
 import type { BotDifficulty } from '../src/shared/bots';
 import { aimAnglesAt, cameraPose, pointInAabb, traceShot } from '../src/shared/combat';
 import { Match } from '../src/shared/match';
-import { burialShot, spectateShot } from '../src/shared/camera';
+import { CAMERA_CLEARANCE, burialPushIn, burialShot, spectateShot } from '../src/shared/camera';
 import { INTERMISSION_SECONDS, ROUNDS_TO_WIN } from '../src/shared/protocol';
 import { MOVE, stepMovement } from '../src/shared/movement';
 import type { Arena } from '../src/shared/arena';
@@ -727,13 +727,20 @@ function input(partial: Partial<InputFrame>): InputFrame {
   let placements = 0;
   let worst = Infinity;
   let worstWhere = '';
-  const record = (shot: { pos: Vec3 }, where: string): void => {
+  let nearestLens = Infinity;
+  const record = (shot: { pos: Vec3; look: Vec3 }, where: string): void => {
     placements++;
     const d = solidDistance(shot.pos);
     if (d < worst) {
       worst = d;
       worstWhere = where;
     }
+    const reach = Math.hypot(
+      shot.pos.x - shot.look.x,
+      shot.pos.y - shot.look.y,
+      shot.pos.z - shot.look.z,
+    );
+    if (reach < nearestLens) nearestLens = reach;
   };
 
   for (const spot of spots) {
@@ -744,9 +751,13 @@ function input(partial: Partial<InputFrame>): InputFrame {
     // Nobody nearby, then a killer standing over the body: the two extremes of
     // the side pick and the steep fallback.
     other.pos = { x: spot.x + 30, y: 0, z: spot.z + 30 };
-    record(burialShot(arena, body, [body, other]), `burial ${spot.x},${spot.y},${spot.z}`);
+    const open = burialShot(arena, body, [body, other]);
+    record(open, `burial ${spot.x},${spot.y},${spot.z}`);
+    record(burialPushIn(arena, open), `push-in ${spot.x},${spot.y},${spot.z}`);
     other.pos = { x: spot.x + 0.7, y: spot.y, z: spot.z + 0.5 };
-    record(burialShot(arena, body, [body, other]), `burial over ${spot.x},${spot.y},${spot.z}`);
+    const over = burialShot(arena, body, [body, other]);
+    record(over, `burial over ${spot.x},${spot.y},${spot.z}`);
+    record(burialPushIn(arena, over), `push-in over ${spot.x},${spot.y},${spot.z}`);
 
     body.alive = true;
     for (let a = 0; a < Math.PI * 2; a += 0.6) {
@@ -755,10 +766,16 @@ function input(partial: Partial<InputFrame>): InputFrame {
   }
 
   check(
-    'death and spectate cameras stay out of solids',
-    worst >= 0.1 && placements > 500,
-    `${placements} camera placements, closest ${worst.toFixed(2)} m from any solid` +
-      (worst < 0.1 ? ` (${worstWhere})` : ''),
+    'death and spectate cameras keep the full clearance from solids',
+    worst >= CAMERA_CLEARANCE - 1e-6 && placements > 500,
+    `${placements} camera placements, closest ${worst.toFixed(3)} m from any solid` +
+      ` (the placement guarantees ${CAMERA_CLEARANCE} m)` +
+      (worst < CAMERA_CLEARANCE - 1e-6 ? ` (${worstWhere})` : ''),
+  );
+  check(
+    'death and spectate shots keep a readable standoff',
+    nearestLens >= 1.8,
+    `${nearestLens.toFixed(2)} m closest lens-to-subject over ${placements} shots`,
   );
 }
 
