@@ -3,6 +3,7 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   checks:
@@ -29,3 +30,23 @@ jobs:
 
       - name: Network smoke checks
         run: npm run net-smoke
+
+      # Runs the published Dockerfile CMD against the built client: the one part
+      # of the deploy recipe that npm run server would not exercise.
+      - name: Container command serves and stops cleanly
+        run: |
+          set -euo pipefail
+          PORT=8099 TRUST_PROXY=1 node --import tsx server/index.ts > /tmp/container.log 2>&1 &
+          pid=$!
+          for _ in $(seq 1 100); do curl -sf -o /dev/null http://127.0.0.1:8099/health && break; sleep 0.1; done
+          curl -sf http://127.0.0.1:8099/health | grep -q '"protocol":2'
+          curl -sf http://127.0.0.1:8099/ | grep -q '<title>Neon Sandbox</title>'
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 \
+            -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+            -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: x3JJHMbDL1EzLkh9GBhXDw==' \
+            http://127.0.0.1:8099/ws || true)
+          test "$code" = "101"
+          kill -INT "$pid"
+          wait "$pid"
+          grep -q 'shutting down (SIGINT)' /tmp/container.log
+          echo "container command: /health ok, static ok, /ws $code, SIGINT exit 0"
