@@ -1,3 +1,5 @@
+[![ci](https://github.com/CarterGoober/neon-sandbox/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CarterGoober/neon-sandbox/actions/workflows/ci.yml)
+
 # Neon Sandbox
 
 An original browser-based 3D arena shooter: blocky neon-red characters, a bright
