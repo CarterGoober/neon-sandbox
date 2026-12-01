@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Arena } from '../../shared/arena';
-import type { PlayerState } from '../../shared/types';
+import type { PlayerState, Vec3 } from '../../shared/types';
 import { WEAPONS } from '../../shared/weapons';
 import { clamp } from '../../shared/math';
 import { createWeaponModel } from './weaponModels';
@@ -52,6 +52,11 @@ export class CharacterView {
   private readonly head = new THREE.Group();
   private readonly hand = new THREE.Group();
   private readonly materials: THREE.Material[] = [];
+  private readonly skin: THREE.MeshStandardMaterial;
+  private readonly chipMat: THREE.MeshStandardMaterial;
+  /** Cosmetic voxel damage: a notch is left behind for every hit taken. */
+  private readonly marks: THREE.Mesh[] = [];
+  private hitFlash = 0;
   private weapon: THREE.Group | null = null;
   private weaponId = '';
   private phase = 0;
@@ -71,6 +76,9 @@ export class CharacterView {
       roughness: 0.72,
       metalness: 0.08,
     });
+    this.skin = skin;
+    this.chipMat = new THREE.MeshStandardMaterial({ color: palette.dark, roughness: 0.9 });
+    this.materials.push(this.chipMat);
     const darkSkin = new THREE.MeshStandardMaterial({ color: palette.dark, roughness: 0.82 });
     const accent = new THREE.MeshStandardMaterial({
       color: palette.accent,
@@ -172,6 +180,10 @@ export class CharacterView {
     const holdingGun = kind === 'gun';
 
     this.recoil = Math.max(0, this.recoil - dt * 7);
+    if (this.hitFlash > 0) {
+      this.hitFlash = Math.max(0, this.hitFlash - dt);
+      this.skin.emissiveIntensity = 0.14 + this.hitFlash * 7;
+    }
 
     const speed = Math.hypot(p.vel.x, p.vel.z);
     const moving = speed > 0.6 && p.onGround && !p.sliding;
@@ -230,7 +242,43 @@ export class CharacterView {
     return this.wasAlive ? 0 : this.deadFor;
   }
 
+  /**
+   * A hit leaves a notch: a fist-sized block embedded where the round landed,
+   * plus a brief emissive flare. Cartoon damage, no gore, and it stays on the
+   * body until the next round resets it.
+   */
+  hitVoxel(at: Vec3): void {
+    this.hitFlash = 0.2;
+    const local = this.root.worldToLocal(new THREE.Vector3(at.x, at.y, at.z));
+    const size = 0.075 + Math.random() * 0.06;
+    const geo = new THREE.BoxGeometry(size, size, size);
+    const mark = new THREE.Mesh(geo, this.chipMat);
+    // Pull it toward the torso axis so it sits in the armour, not beside it.
+    mark.position.set(local.x * 0.92, 1.0 + (local.y - 1.0) * 0.92, local.z * 0.92);
+    mark.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    mark.castShadow = false;
+    this.body.add(mark);
+    this.marks.push(mark);
+    while (this.marks.length > 22) {
+      const oldest = this.marks.shift();
+      if (!oldest) break;
+      this.body.remove(oldest);
+      oldest.geometry.dispose();
+    }
+  }
+
+  private clearMarks(): void {
+    for (const mark of this.marks) {
+      this.body.remove(mark);
+      mark.geometry.dispose();
+    }
+    this.marks.length = 0;
+    this.hitFlash = 0;
+    this.skin.emissiveIntensity = 0.14;
+  }
+
   private revive(p: PlayerState): void {
+    this.clearMarks();
     this.wasAlive = true;
     this.deadFor = 0;
     this.burial?.dispose(this.scene);

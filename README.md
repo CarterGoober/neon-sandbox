@@ -81,7 +81,7 @@ server's own settings are in [Deploying](#deploying).
 | Mouse | Aim (over-the-shoulder third person) |
 | Left mouse | Fire / swing / use |
 | `R` | Reload |
-| `1`–`4` | Rifle, shotgun, blade, medkit |
+| `1`–`4` | Rifle, bazooka, blade, medkit (bots carry the shotgun instead) |
 | `M` | Mute audio |
 
 ## How it is put together
@@ -92,6 +92,7 @@ src/style.css          neon HUD, lobby, start and result screens
 src/shared/            AUTHORITATIVE SIMULATION (no DOM, no three.js)
   types.ts             input frames, player state, events, snapshots
   arena.ts             arena collision boxes, spawn points, neon trim
+  destruction.ts       subtractive voxel field: what blasts have blown away
   movement.ts          fixed-tick movement: walk/sprint/slide/jump/collision
   combat.ts            camera/aim rig, hurtboxes, hitscan tracing, falloff
   weapons.ts           data-driven weapon table
@@ -110,6 +111,7 @@ src/client/            three.js client
   net/webrtc.ts        invite/reply code exchange over a WebRTC data channel
   net/transport.ts     the small surface every transport implements
   render/              scene, arena, character, weapon models, effects, textures
+    damage.ts          destruction mask shader, debris pool, rocket models
   ui/hud.ts            inventory, vitals, crosshair, kill feed, round banner, spectate
   audio.ts             procedural WebAudio weapons, hits, movement, UI
   input.ts             pointer-lock mouse aim + keyboard edges
@@ -221,6 +223,36 @@ and stop before the first wall, crate or dais, and a squeezed shot climbs to a
 steeper look-down rather than ending up inside geometry. They are pure camera
 placement, so they work from every transport without touching the simulation.
 
+### Destruction and the bazooka
+
+The arena is a handful of collision boxes, which is cheap but has nothing to
+chip. So it also carries a purely subtractive voxel field (`destruction.ts`): a
+fixed 0.5 m grid over the map where a cell is either intact or blown away. Only
+cells that actually sit inside a collision box can be destroyed, and nothing is
+ever added back, so a whole match of demolition is still a few hundred numbers.
+
+That one field is what makes destruction real rather than decorative. Every arena
+material samples it through a 3D mask texture and draws carved cells as dark cut
+earth, so a blast leaves a blocky crater in the floor, a scoop out of a crate or a
+hole through a wall. `traceShot` lets a round pass through a blown-out cell, and
+`stepMovement` lets a player walk through one: a wall you opened is a doorway.
+Damage persists between rounds and is cleared only when a new match starts.
+
+Carving is a pure function of the blast centre, radius and a per-blast cell cap,
+so every client arrives at exactly the same crater from the `explosion` event - no
+voxel lists on the wire - and the pool of flying debris is a fixed 260 instances
+that recycle, so nothing accumulates. Rounds chew out single blocks wherever they
+land; the bazooka takes a 2.7 m sphere (capped at 340 cells) out of whatever it
+hits. Damage to bodies stays cartoon: a hit leaves a fist-sized block embedded in
+the armour plus a brief flare and a spray of coloured chips, and the ragdoll and
+burial are untouched underneath.
+
+The bazooka is arcade, not simulation: two rockets per match and no reload, a
+direct hit always eliminates, and the blast falls off to a floor of 16 damage over
+4.4 m (no self-damage, so it is a commitment you can survive). Rockets travel as
+substepped projectiles rather than hitscan, so they can be dodged and seen in
+flight, and the blast only reaches you through cover that is still standing.
+
 ### Bots
 
 `src/shared/bots.ts` is a perception-limited opponent, not an aimbot. It fires
@@ -329,13 +361,18 @@ slide cooldown blocks immediate re-slide: yes
 slide from a standstill is refused: yes
 ```
 
-`npm run smoke` — 41/41 checks pass, including the round rules, camera placement,
-burial schedule and excavation,
-cover, movement, difficulty and bot regressions:
+`npm run smoke` — 51/51 checks pass, including the round rules, camera placement,
+burial schedule and excavation, destruction and rockets, cover, movement,
+difficulty and bot regressions:
 
 ```
 PASS  fire rate limited to weapon rpm           10 shots in the first 1.0s (rifle 640 rpm)
 PASS  hitscan registers damage                  5 hits, 120 damage at 8 m
+PASS  bullet impacts break voxels out of the surface  1 cells chipped by one round
+PASS  a fired rocket travels and detonates      1 rocket in flight, blast 192 cells at -23.0 z
+PASS  the blast carves a crater out of solid geometry  193 cells gone, 192 in this blast
+PASS  blown-out geometry stops blocking shots   ray through the wall: 3.97 m before, 30.00 m after
+PASS  a direct rocket hit eliminates the opponent outright  alive false, gunner kills 1, phase intermission
 PASS  a kill awards score and ends the round      1 kills, score 1-0, phase intermission
 PASS  magazine empties and auto-reloads         31 shots, reload started
 PASS  shooter unharmed by own shots             shooter health 100

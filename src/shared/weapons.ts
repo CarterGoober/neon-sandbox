@@ -23,6 +23,26 @@ export const WEAPONS: Record<string, WeaponDef> = {
     reloadMs: 1500,
     headshotMultiplier: 1.85,
   },
+  bazooka: {
+    id: 'bazooka',
+    name: 'BOOM TUBE',
+    slotKind: 'gun',
+    damage: 0,
+    rpm: 50,
+    pellets: 1,
+    spreadDeg: 0,
+    range: 90,
+    falloffStart: 90,
+    falloffEnd: 90,
+    minDamageScale: 1,
+    magSize: 2,
+    // Two rockets per match, never reloaded: the tube is spent after the second.
+    reserve: 0,
+    reloadMs: 0,
+    headshotMultiplier: 1,
+    matchAmmo: 2,
+    explosive: { radius: 4.4, damage: 130, carve: 2.7, speed: 44 },
+  },
   shotgun: {
     id: 'shotgun',
     name: 'BREACH 12',
@@ -60,7 +80,10 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
 };
 
+/** Bots keep the classic four: their weapon switching is tuned around it. */
 export const DEFAULT_LOADOUT: string[] = ['rifle', 'shotgun', 'blade', 'medkit'];
+/** A human carries the tube: two rockets a match is a decision, not a spray. */
+export const PLAYER_LOADOUT: string[] = ['rifle', 'bazooka', 'blade', 'medkit'];
 
 export function getWeapon(id: string): WeaponDef | undefined {
   return WEAPONS[id];
@@ -72,7 +95,10 @@ export function isGun(def: WeaponDef): def is Extract<WeaponDef, { slotKind: 'gu
 
 /** Starting ammo for a slot, derived from its definition. */
 export function initialAmmo(def: WeaponDef): { ammo: number; reserve: number } {
-  if (def.slotKind === 'gun') return { ammo: def.magSize, reserve: def.reserve };
+  if (def.slotKind === 'gun') {
+    if (def.matchAmmo !== undefined) return { ammo: def.matchAmmo, reserve: 0 };
+    return { ammo: def.magSize, reserve: def.reserve };
+  }
   if (def.slotKind === 'heal') return { ammo: def.charges, reserve: 0 };
   return { ammo: 0, reserve: 0 };
 }

@@ -16,6 +16,17 @@ export type RoundPhase = 'live' | 'intermission' | 'over';
 
 export type SlotKind = 'gun' | 'melee' | 'heal';
 
+export interface ExplosiveDef {
+  /** Damage radius in metres. A direct hit is always lethal. */
+  radius: number;
+  /** Damage at the centre, falling to zero at the rim. */
+  damage: number;
+  /** Radius of the voxel crater, in metres. */
+  carve: number;
+  /** Rocket speed in metres per second. */
+  speed: number;
+}
+
 export interface GunDef {
   id: string;
   name: string;
@@ -35,6 +46,10 @@ export interface GunDef {
   reserve: number;
   reloadMs: number;
   headshotMultiplier: number;
+  /** Rockets: fired as a travelling projectile that explodes on contact. */
+  explosive?: ExplosiveDef;
+  /** A gun with this many shots gets them once per match and never reloads. */
+  matchAmmo?: number;
 }
 
 export interface MeleeDef {
@@ -128,8 +143,32 @@ export interface ShotRay {
   zone?: HitZone;
 }
 
+export interface Projectile {
+  id: number;
+  ownerId: string;
+  team: number;
+  pos: Vec3;
+  vel: Vec3;
+  /** Seconds of flight left before it self-destructs. */
+  ttl: number;
+  weaponId: string;
+}
+
 export type SimEvent =
   | { type: 'shot'; playerId: string; weaponId: string; rays: ShotRay[] }
+  | { type: 'rocket'; playerId: string; weaponId: string; at: Vec3; dir: Vec3 }
+  /** A blast: clients carve the same crater from these numbers, no extra data. */
+  | {
+      type: 'explosion';
+      by: string;
+      weaponId: string;
+      at: Vec3;
+      radius: number;
+      carve: number;
+      cells: number;
+    }
+  /** A bullet chipped the world rather than a player. */
+  | { type: 'chip'; at: Vec3; carve: number }
   | {
       type: 'hit';
       playerId: string;
@@ -156,6 +195,8 @@ export interface Snapshot {
   time: number;
   tick: number;
   players: PlayerState[];
+  /** Rockets in flight. */
+  projectiles: Projectile[];
   /** Eliminations per team, kept for the kill feed and stats. */
   score: [number, number];
   round: number;

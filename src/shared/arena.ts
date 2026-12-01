@@ -1,3 +1,4 @@
+import { Destruction } from './destruction';
 import type { Aabb, Vec3 } from './types';
 
 export interface ArenaSpawn {
@@ -15,6 +16,8 @@ export interface Arena {
   name: string;
   /** Collision volumes. Everything playable is an axis-aligned box. */
   solids: Aabb[];
+  /** Voxels carved out of those volumes. Shared by shots, movement and render. */
+  destruction: Destruction;
   spawns: ArenaSpawn[];
   /** Render-only neon strips; they never collide. */
   trims: ArenaTrim[];
@@ -114,7 +117,10 @@ export function createSandboxArena(): Arena {
     { pos: { x: -15.5, y: 0, z: -20.5 }, yaw: (-Math.PI * 3) / 4 },
   ];
 
-  return { name: 'SANDBOX 01', solids, spawns, trims };
+  const destruction = new Destruction();
+  destruction.linkSolids(solids);
+
+  return { name: 'SANDBOX 01', solids, destruction, spawns, trims };
 }
 
 /** Steps descending away from a platform edge. dir: +1 = extends toward +z. */

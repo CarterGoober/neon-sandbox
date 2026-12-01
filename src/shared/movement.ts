@@ -103,6 +103,14 @@ function moveAxis(
 
   for (const solid of arena.solids) {
     if (!overlaps(p.pos, height, solid)) continue;
+    // A wall blown open is a doorway. Only sideways motion passes: the floor
+    // stays solid underfoot so a crater is not a pit trap.
+    if (
+      axis !== 'y' &&
+      arena.destruction?.isOpen(p.pos.x, p.pos.y + height * 0.5, p.pos.z)
+    ) {
+      continue;
+    }
 
     if (axis === 'y') {
       if (amount > 0) {

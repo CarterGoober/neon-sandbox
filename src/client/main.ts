@@ -4,6 +4,8 @@ import { createView } from './render/scene';
 import { buildArena } from './render/arena';
 import { CharacterView, paletteForTeam } from './render/character';
 import { Effects } from './render/effects';
+import { Debris, RocketView, syncDamage } from './render/damage';
+import { BLAST_CELL_CAP } from '../shared/match';
 import { Hud } from './ui/hud';
 import { InputController } from './input';
 import { LocalTransport } from './net/local';
@@ -51,6 +53,8 @@ const view = createView(canvas);
 const arena = createSandboxArena();
 buildArena(arena, view.scene);
 const effects = new Effects(view.scene);
+const debris = new Debris(view.scene);
+const rockets = new RocketView(view.scene);
 const hud = new Hud();
 const audio = new GameAudio();
 
@@ -289,6 +293,9 @@ function activate(next: Transport): void {
   transport?.dispose();
   transport = next;
   clearViews();
+  // A new match starts on an intact map: only the round-to-round damage stands.
+  arena.destruction.clear();
+  syncDamage(arena.destruction);
   shake = 0;
   recoil = 0;
   fov = BASE_FOV;
@@ -650,6 +657,9 @@ function handleEvents(events: SimEvent[]): void {
     } else if (event.type === 'hit') {
       const victim = active.getPlayer(event.targetId);
       effects.hitSpark(event.point, victim?.team === 0 ? 0xff4d6a : 0x4de6ff, event.damage > 20 ? 7 : 4);
+      // Strip a notch off the body and throw its chips: cosmetic, non-graphic.
+      characterViews.get(event.targetId)?.hitVoxel(event.point);
+      debris.burst(event.point, event.damage > 20 ? 6 : 3, victim?.team === 0 ? 0xd63a52 : 0x2fbfd6, 3.4);
       if (event.playerId === active.localId) {
         hud.hitmarker(event.killed);
         audio.hit(event.killed);
@@ -660,6 +670,29 @@ function handleEvents(events: SimEvent[]): void {
         audio.damage();
         shake = Math.min(1, shake + 0.16 + event.damage * 0.006);
       }
+    } else if (event.type === 'rocket') {
+      effects.muzzle(event.at);
+      audio.rocket();
+      if (event.playerId === active.localId) {
+        shake = Math.min(1, shake + 0.12);
+        recoil = Math.min(0.16, recoil + 0.06);
+      }
+    } else if (event.type === 'explosion') {
+      // Every client carves the same cells from the same numbers, so the hole is
+      // identical everywhere without shipping voxel lists over the wire.
+      arena.destruction.carve(event.at, event.carve, BLAST_CELL_CAP);
+      effects.explosion(event.at, event.radius);
+      debris.burst(event.at, 30, 0x7d6047, 8);
+      const dx = event.at.x - view.camera.position.x;
+      const dy = event.at.y - view.camera.position.y;
+      const dz = event.at.z - view.camera.position.z;
+      const near = 1 / (1 + Math.hypot(dx, dy, dz) * 0.16);
+      audio.explosion(near);
+      shake = Math.min(1.3, shake + near * 1.1);
+    } else if (event.type === 'chip') {
+      arena.destruction.carve(event.at, event.carve, 6);
+      effects.chip(event.at);
+      debris.burst(event.at, 3, 0x8b7355, 3);
     } else if (event.type === 'kill') {
       const killer = active.getPlayer(event.killerId);
       const victim = active.getPlayer(event.victimId);
@@ -822,6 +855,9 @@ function frame(nowMs: number): void {
 
   hud.tick(dt);
   effects.update(dt);
+  debris.update(dt);
+  rockets.sync(active ? active.latest().projectiles : []);
+  syncDamage(arena.destruction);
   view.renderer.render(view.scene, view.camera);
 }
 

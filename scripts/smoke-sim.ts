@@ -1,6 +1,6 @@
 import { createSandboxArena } from '../src/shared/arena';
 import type { BotDifficulty } from '../src/shared/bots';
-import { aimAnglesAt, cameraPose, pointInAabb, traceShot } from '../src/shared/combat';
+import { aimAnglesAt, cameraPose, muzzlePosition, pointInAabb, traceShot } from '../src/shared/combat';
 import { Match } from '../src/shared/match';
 import {
   BURIAL_PUSH_IN,
@@ -911,6 +911,124 @@ function input(partial: Partial<InputFrame>): InputFrame {
     'two round wins take the match',
     match.phase === 'over' && match.roundWins[0] === ROUNDS_TO_WIN,
     `${match.phase}, rounds ${match.roundWins.join('-')} after ${match.round}`,
+  );
+}
+
+// --- Scenario J: destructible world and the bazooka ---
+{
+  const arena = createSandboxArena();
+  const match = new Match(arena, 41);
+  const gunner = match.addPlayer({ id: 'gunner', name: 'GUNNER', team: 0 });
+  const target = match.addPlayer({ id: 'target', name: 'TARGET', team: 1 });
+  const slot = gunner.loadout.indexOf('bazooka');
+
+  check(
+    'the bazooka loads two rockets for the whole match',
+    slot >= 0 && gunner.ammo[slot] === 2 && gunner.reserve[slot] === 0,
+    `slot ${slot}, ${gunner.ammo[slot]} rockets, ${gunner.reserve[slot]} in reserve`,
+  );
+
+  const place = (x: number, z: number): void => {
+    gunner.pos = { x, y: 0, z };
+    gunner.vel = { x: 0, y: 0, z: 0 };
+    gunner.onGround = true;
+  };
+
+  // Rounds bite into the world: one rifle shot at the floor must leave blocks gone.
+  place(0, 6);
+  gunner.activeSlot = 0;
+  match.setInput(gunner.id, input({ fire: true, yaw: 0, pitch: -1.2 }));
+  match.tick(DT);
+  check(
+    'bullet impacts break voxels out of the surface',
+    arena.destruction.size > 0,
+    `${arena.destruction.size} cells chipped by one round`,
+  );
+
+  // The wall before the blast, for comparison after it.
+  const wallRay = (): number =>
+    traceShot({ x: 2, y: 1.3, z: -19 }, { x: 0, y: 0, z: -1 }, 30, arena, [], 'probe').distance;
+  const wallBefore = wallRay();
+
+  // Rocket one into the north wall.
+  place(2, -19);
+  target.pos = { x: 0, y: 0, z: 8 };
+  match.setInput(gunner.id, input({ slot, yaw: 0, pitch: 0 }));
+  match.tick(DT);
+  match.setInput(gunner.id, input({ fire: true, yaw: 0, pitch: 0 }));
+  match.tick(DT);
+  const launched = match.projectiles.length;
+
+  let blast: { cells: number; at: Vec3 } | null = null;
+  for (let i = 0; i < 60 && !blast; i++) {
+    match.tick(DT);
+    for (const event of match.drainEvents()) {
+      if (event.type === 'explosion') blast = { cells: event.cells, at: event.at };
+    }
+  }
+
+  check(
+    'a fired rocket travels and detonates',
+    launched === 1 && blast !== null,
+    `${launched} rocket in flight, blast ${blast ? `${blast.cells} cells at ${blast.at.z.toFixed(1)} z` : 'none'}`,
+  );
+  check(
+    'the blast carves a crater out of solid geometry',
+    (blast?.cells ?? 0) >= 80 && arena.destruction.size >= 80,
+    `${arena.destruction.size} cells gone, ${blast?.cells ?? 0} in this blast`,
+  );
+  const wallAfter = wallRay();
+  check(
+    'blown-out geometry stops blocking shots',
+    wallAfter > wallBefore + 3,
+    `ray through the wall: ${wallBefore.toFixed(2)} m before, ${wallAfter.toFixed(2)} m after`,
+  );
+
+  const carved = arena.destruction.size;
+  for (let i = 0; i < 45; i++) match.tick(DT);
+  check(
+    'destruction persists instead of regenerating',
+    arena.destruction.size === carved,
+    `${arena.destruction.size} cells still gone after 1.5 s`,
+  );
+
+  // Rocket two, landed on a player: a direct hit is always fatal. The tube sits
+  // on the right shoulder, so the target goes on the actual muzzle line.
+  place(2, -19);
+  const muzzle = muzzlePosition(gunner);
+  target.pos = { x: muzzle.x, y: 0, z: -22.5 };
+  target.vel = { x: 0, y: 0, z: 0 };
+  match.setInput(gunner.id, input({ fire: true, yaw: 0, pitch: 0 }));
+  match.tick(DT);
+  for (let i = 0; i < 40 && target.alive; i++) {
+    match.tick(DT);
+    match.drainEvents();
+  }
+  check(
+    'a direct rocket hit eliminates the opponent outright',
+    !target.alive && gunner.kills === 1,
+    `alive ${target.alive}, gunner kills ${gunner.kills}, phase ${match.phase}`,
+  );
+
+  const afterKill = arena.destruction.size;
+  for (let t = 0; t < INTERMISSION_SECONDS + 0.5; t += DT) match.tick(DT);
+  check(
+    'rockets are spent for the match, not refilled by the next round',
+    gunner.ammo[slot] === 0 && match.round === 2,
+    `round ${match.round}, ${gunner.ammo[slot]} rockets left`,
+  );
+  check(
+    'the battlefield keeps its damage between rounds',
+    arena.destruction.size === afterKill && afterKill > 0,
+    `${arena.destruction.size} cells still destroyed in round ${match.round}`,
+  );
+
+  // A brand new match is fought on an intact map.
+  new Match(arena, 41);
+  check(
+    'a new match starts on an intact map',
+    arena.destruction.size === 0,
+    `${arena.destruction.size} cells destroyed after the reset`,
   );
 }
 

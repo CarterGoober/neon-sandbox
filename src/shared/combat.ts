@@ -180,12 +180,26 @@ export function traceShot(
   let targetId: string | undefined;
   let zone: HitZone | undefined;
 
+  const destruction = arena.destruction;
   for (const solid of arena.solids) {
     if (containsPoint(origin, solid)) {
+      // Standing in a blown-out cell is not standing in a wall.
+      if (destruction?.isOpen(origin.x, origin.y, origin.z)) continue;
       return { distance: 0, point: { ...origin } };
     }
     const t = rayAabb(origin, dir, solid, best);
     if (t !== null && t < best) {
+      // A hole in the box lets the ray through instead of stopping it.
+      if (
+        destruction &&
+        destruction.isOpen(
+          origin.x + dir.x * (t + 0.06),
+          origin.y + dir.y * (t + 0.06),
+          origin.z + dir.z * (t + 0.06),
+        )
+      ) {
+        continue;
+      }
       best = t;
       targetId = undefined;
       zone = undefined;

@@ -1,25 +1,38 @@
 import type { Arena } from './arena';
 import { INTERMISSION_SECONDS, ROUNDS_TO_WIN } from './protocol';
 import type {
+  ExplosiveDef,
   GunDef,
   HealDef,
   InputFrame,
   MeleeDef,
   PlayerState,
+  Projectile,
   RoundPhase,
   ShotRay,
   SimEvent,
   Snapshot,
   Vec3,
 } from './types';
-import { DEFAULT_LOADOUT, WEAPONS, initialAmmo } from './weapons';
+import { DEFAULT_LOADOUT, PLAYER_LOADOUT, WEAPONS, initialAmmo } from './weapons';
 import { MOVE, stepMovement } from './movement';
-import { cameraPose, gunDamage, meleeHits, spreadDirection, traceShot } from './combat';
+import {
+  cameraPose,
+  gunDamage,
+  meleeHits,
+  muzzlePosition,
+  spreadDirection,
+  traceShot,
+} from './combat';
 import { distance, mulberry32, v3 } from './math';
 import { BotBrain, type BotDifficulty } from './bots';
 
 export const TICK_RATE = 30;
 export const MAX_HEALTH = 100;
+/** Seconds a rocket lives before it gives up and detonates in mid-air. */
+export const ROCKET_TTL = 6;
+/** Cells one blast may remove; keeps a rocket from deleting a whole wall line. */
+export const BLAST_CELL_CAP = 340;
 /**
  * How long a player may go without sending an input frame before the sim treats
  * them as standing still. A held W and trigger must not survive a background
@@ -69,6 +82,9 @@ export class Match {
   /** Sim time the current intermission ends. */
   phaseEndsAt = 0;
   events: SimEvent[] = [];
+  /** Rockets in flight. */
+  projectiles: Projectile[] = [];
+  private projectileId = 0;
 
   private readonly intermissionSeconds: number;
 
@@ -82,10 +98,12 @@ export class Match {
     this.arena = arena;
     this.rng = mulberry32(seed);
     this.intermissionSeconds = Math.max(0, intermissionSeconds);
+    // A new match starts on an intact map. Between rounds the damage stands.
+    this.arena.destruction.clear();
   }
 
   addPlayer(opts: AddPlayerOptions): PlayerState {
-    const loadout = (opts.loadout ?? DEFAULT_LOADOUT).slice(0, 4);
+    const loadout = (opts.loadout ?? (opts.isBot ? DEFAULT_LOADOUT : PLAYER_LOADOUT)).slice(0, 4);
     while (loadout.length < 4) loadout.push(DEFAULT_LOADOUT[loadout.length] ?? 'rifle');
 
     const ammo: number[] = [];
@@ -166,6 +184,8 @@ export class Match {
     }
     if (this.phase === 'over') return;
 
+    this.stepProjectiles(dt);
+
     for (const p of this.players) {
       if (!p.alive) continue;
       if (p.reloadEndsAt > 0 && this.now >= p.reloadEndsAt) this.finishReload(p);
@@ -227,6 +247,7 @@ export class Match {
     this.round++;
     this.phase = 'live';
     this.phaseEndsAt = 0;
+    this.projectiles = [];
     for (const p of this.players) this.respawn(p);
     this.events.push({ type: 'roundStart', round: this.round });
   }
@@ -236,6 +257,11 @@ export class Match {
       time: this.now,
       tick: this.tickIndex,
       players: this.players.map(clonePlayer),
+      projectiles: this.projectiles.map((p) => ({
+        ...p,
+        pos: { ...p.pos },
+        vel: { ...p.vel },
+      })),
       score: [this.score[0], this.score[1]],
       round: this.round,
       roundWins: [this.roundWins[0], this.roundWins[1]],
@@ -305,6 +331,9 @@ export class Match {
     for (let i = 0; i < p.loadout.length; i++) {
       const def = WEAPONS[p.loadout[i]];
       if (!def) continue;
+      // A match-limited weapon keeps whatever it has left: the tube is spent
+      // for the match, not refilled by the next round.
+      if (def.slotKind === 'gun' && def.matchAmmo !== undefined) continue;
       const init = initialAmmo(def);
       p.ammo[i] = init.ammo;
       p.reserve[i] = init.reserve;
@@ -368,6 +397,11 @@ export class Match {
     p.ammo[slot]--;
     p.nextFireAt[slot] = this.now + 60 / def.rpm;
 
+    if (def.explosive) {
+      this.launchRocket(p, def, slot);
+      return;
+    }
+
     const pose = cameraPose(p, this.arena);
     const rays: ShotRay[] = [];
     for (let i = 0; i < def.pellets; i++) {
@@ -379,12 +413,123 @@ export class Match {
         if (trace.zone) ray.zone = trace.zone;
         const damage = gunDamage(def, trace.distance, trace.zone);
         this.applyDamage(p, trace.targetId, damage, trace.zone ?? 'torso', trace.point, def.id);
+      } else {
+        // Rounds bite into the world where they land.
+        const chip = this.arena.destruction.carve(trace.point, 0.42, 6);
+        if (chip.length > 0) this.events.push({ type: 'chip', at: trace.point, carve: 0.42 });
       }
       rays.push(ray);
     }
 
     this.events.push({ type: 'shot', playerId: p.id, weaponId: def.id, rays });
     if (p.ammo[slot] === 0) this.startReload(p);
+  }
+
+  /** Bazooka: a slow travelling rocket, not a hitscan shot. */
+  private launchRocket(p: PlayerState, def: GunDef, _slot: number): void {
+    const blast = def.explosive;
+    if (!blast) return;
+    const dir = cameraPose(p, this.arena).dir;
+    const at = muzzlePosition(p);
+    this.projectileId++;
+    this.projectiles.push({
+      id: this.projectileId,
+      ownerId: p.id,
+      team: p.team,
+      pos: { ...at },
+      vel: { x: dir.x * blast.speed, y: dir.y * blast.speed, z: dir.z * blast.speed },
+      ttl: ROCKET_TTL,
+      weaponId: def.id,
+    });
+    this.events.push({ type: 'rocket', playerId: p.id, weaponId: def.id, at, dir });
+  }
+
+  /**
+   * Rockets step in short substeps so a fast one cannot tunnel through a wall
+   * between ticks. A direct hit is always lethal; anything else detonates on
+   * the surface it struck.
+   */
+  private stepProjectiles(dt: number): void {
+    if (this.projectiles.length === 0) return;
+    const alive: Projectile[] = [];
+
+    for (const rocket of this.projectiles) {
+      const def = WEAPONS[rocket.weaponId];
+      const blast = def && def.slotKind === 'gun' ? def.explosive : undefined;
+      rocket.ttl -= dt;
+      if (!blast || rocket.ttl <= 0) {
+        if (blast) this.explode(rocket, rocket.pos, blast);
+        continue;
+      }
+
+      const speed = Math.hypot(rocket.vel.x, rocket.vel.y, rocket.vel.z) || 1;
+      const dir = { x: rocket.vel.x / speed, y: rocket.vel.y / speed, z: rocket.vel.z / speed };
+      const stepLen = speed * dt;
+      const steps = Math.max(1, Math.min(8, Math.ceil(stepLen / 0.5)));
+      const sub = stepLen / steps;
+      let spent = false;
+
+      for (let i = 0; i < steps && !spent; i++) {
+        const hit = traceShot(rocket.pos, dir, sub, this.arena, this.players, rocket.ownerId);
+        if (hit.targetId) {
+          const owner = this.getPlayer(rocket.ownerId);
+          if (owner) {
+            this.applyDamage(owner, hit.targetId, 9999, hit.zone ?? 'torso', hit.point, rocket.weaponId);
+          }
+          this.explode(rocket, hit.point, blast);
+          spent = true;
+        } else if (hit.distance < sub - 1e-3) {
+          this.explode(rocket, hit.point, blast);
+          spent = true;
+        } else {
+          rocket.pos = {
+            x: rocket.pos.x + dir.x * sub,
+            y: rocket.pos.y + dir.y * sub,
+            z: rocket.pos.z + dir.z * sub,
+          };
+        }
+      }
+      if (!spent) alive.push(rocket);
+    }
+
+    this.projectiles = alive;
+  }
+
+  /**
+   * Blast: carve the crater out of the voxel field, then hurt everyone the blast
+   * can reach. Dirt does not stop a blast once it is gone, but a wall that is
+   * still standing does.
+   */
+  private explode(rocket: Projectile, at: Vec3, blast: ExplosiveDef): void {
+    const cells = this.arena.destruction.carve(at, blast.carve, BLAST_CELL_CAP);
+    this.events.push({
+      type: 'explosion',
+      by: rocket.ownerId,
+      weaponId: rocket.weaponId,
+      at: { ...at },
+      radius: blast.radius,
+      carve: blast.carve,
+      cells: cells.length,
+    });
+
+    const owner = this.getPlayer(rocket.ownerId);
+    if (!owner) return;
+
+    for (const p of this.players) {
+      if (!p.alive || p.team === owner.team) continue;
+      const chest = { x: p.pos.x, y: p.pos.y + 0.95, z: p.pos.z };
+      const d = distance(at, chest);
+      if (d > blast.radius) continue;
+
+      const len = Math.max(0.001, d);
+      const dir = { x: (chest.x - at.x) / len, y: (chest.y - at.y) / len, z: (chest.z - at.z) / len };
+      const blocked = traceShot(at, dir, len, this.arena, [], rocket.ownerId);
+      // A blast born inside geometry still counts; only cover between wins.
+      if (blocked.distance > 1e-3 && blocked.distance < len - 0.7) continue;
+
+      const falloff = 1 - d / blast.radius;
+      this.applyDamage(owner, p.id, Math.max(16, blast.damage * falloff * falloff), 'torso', at, rocket.weaponId);
+    }
   }
 
   private swingMelee(p: PlayerState, def: MeleeDef, slot: number): void {

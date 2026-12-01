@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Arena, ArenaSpawn, ArenaTrim } from '../../shared/arena';
 import { crateTexture, floorTexture } from './textures';
 import { installPitShader } from './burialSequence';
+import { installDamageShader } from './damage';
 
 const FLOOR_SIZE = 46;
 const CRATE_SIZE = 1.7;
@@ -32,6 +33,10 @@ export function buildArena(arena: Arena, scene: THREE.Scene): THREE.Group {
     roughness: 0.35,
     metalness: 0.1,
   });
+  // Every solid surface can be carved: the same mask darkens the cut cells.
+  for (const material of [floorMat, blockMat, blockAltMat, crateMat]) {
+    installDamageShader(material);
+  }
 
   arena.solids.forEach((solid, index) => {
     const w = solid.max.x - solid.min.x;
@@ -68,6 +73,8 @@ export function buildArena(arena: Arena, scene: THREE.Scene): THREE.Group {
 function addWallDressing(group: THREE.Group, neon: THREE.Material): void {
   const postMat = new THREE.MeshStandardMaterial({ color: 0xe9e2d1, roughness: 0.93 });
   const capMat = new THREE.MeshStandardMaterial({ color: 0xf7f2e5, roughness: 0.9 });
+  installDamageShader(postMat);
+  installDamageShader(capMat);
   const positions = [-20, -12, -4, 4, 12, 20];
   const postHeight = 5.7;
 

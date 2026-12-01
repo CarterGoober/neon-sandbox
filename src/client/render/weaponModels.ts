@@ -57,6 +57,18 @@ function shotgun(): THREE.Group {
   return g;
 }
 
+function bazooka(): THREE.Group {
+  const g = new THREE.Group();
+  // Fat tube with a flared mouth and a chunky warhead poking out.
+  g.add(box(0.24, 0.24, 0.86, gunMat, 0, 0, -0.06));
+  g.add(box(0.3, 0.3, 0.12, darkMat, 0, 0, -0.52));
+  g.add(box(0.13, 0.13, 0.18, neonMat, 0, 0, -0.62));
+  g.add(box(0.2, 0.1, 0.26, darkMat, 0, -0.14, 0.22));
+  g.add(box(0.07, 0.16, 0.12, darkMat, 0, -0.2, 0.02));
+  g.add(box(0.06, 0.05, 0.3, neonMat, 0.13, 0.09, 0.02));
+  return g;
+}
+
 function blade(): THREE.Group {
   const g = new THREE.Group();
   g.add(box(0.055, 0.26, 0.07, handleMat, 0, 0, 0.16));
@@ -77,6 +89,8 @@ function medkit(): THREE.Group {
 /** Every model is procedural geometry; the ids line up with WEAPONS entries. */
 export function createWeaponModel(id: string): THREE.Group {
   switch (id) {
+    case 'bazooka':
+      return bazooka();
     case 'shotgun':
       return shotgun();
     case 'blade':

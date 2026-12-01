@@ -69,6 +69,26 @@ export class GameAudio {
     }
   }
 
+  /** Rocket leaving the tube: a soft thump and a rising hiss. */
+  rocket(): void {
+    this.noise(0.42, 0.28, { type: 'lowpass', freq: 900, sweepTo: 3200 });
+    this.tone('sine', 180, 90, 0.2, 0.24);
+  }
+
+  explosion(volume = 1): void {
+    const v = Math.min(1, Math.max(0.08, volume));
+    this.noise(0.9, 0.85 * v, { type: 'lowpass', freq: 1400, sweepTo: 110 });
+    this.noise(0.5, 0.4 * v, { type: 'bandpass', freq: 420, sweepTo: 90, q: 0.7 });
+    this.tone('sine', 78, 26, 0.7, 0.7 * v);
+    this.tone('triangle', 140, 40, 0.42, 0.32 * v);
+  }
+
+  /** Dirt or a crate taking a round. */
+  chip(): void {
+    this.noise(0.09, 0.2, { type: 'bandpass', freq: 1500, sweepTo: 700, q: 1.4 });
+    this.tone('square', 220, 110, 0.05, 0.05);
+  }
+
   damage(): void {
     this.noise(0.16, 0.32, { type: 'lowpass', freq: 620, sweepTo: 180 });
     this.tone('sine', 95, 46, 0.2, 0.3);
