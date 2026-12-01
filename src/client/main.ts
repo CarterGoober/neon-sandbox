@@ -1047,9 +1047,12 @@ function frame(nowMs: number): void {
   const station = local && (active?.inWarmup ?? false) ? stationAt(local.pos) : null;
   stations.setVisible(inHub);
   stations.sync(station?.format ?? null, nowMs / 1000);
-  // Standing on a pad is the only thing the prompt depends on; the searching
-  // state is already on the panel and the roster, so it is not repeated here.
-  const prompt = station && input.isLocked ? `E · QUEUE ${station.format.toUpperCase()}` : null;
+  // While a search is running the key does nothing, so the pill stops offering
+  // it and reports the wait instead.
+  const prompt =
+    station && input.isLocked
+      ? `${lobbyState === 'searching' ? 'SEARCHING' : 'E · QUEUE'} · ${station.format.toUpperCase()}`
+      : null;
   if (prompt !== lastPrompt) {
     lastPrompt = prompt;
     show(stationPrompt, prompt !== null);
