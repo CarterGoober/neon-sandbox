@@ -8,9 +8,11 @@ const BEAM_HEIGHT = 3.6;
 
 interface PadView {
   readonly format: MatchFormat;
+  /** The ring is the only mesh that moves; the materials carry the glow. */
   readonly ring: THREE.Mesh;
-  readonly disc: THREE.Mesh;
-  readonly beam: THREE.Mesh;
+  readonly ringMat: THREE.MeshBasicMaterial;
+  readonly discMat: THREE.MeshBasicMaterial;
+  readonly beamMat: THREE.MeshBasicMaterial;
 }
 
 /**
@@ -26,29 +28,16 @@ export class StationViews {
     this.group.name = 'queue-stations';
     for (const station of QUEUE_STATIONS) {
       const color = COLOR[station.format];
+      const ringMat = padMaterial(color, 0.55);
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(station.radius * 0.74, station.radius, 48),
-        new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: 0.55,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
+        ringMat,
       );
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(station.pos.x, station.pos.y + 0.05, station.pos.z);
 
-      const disc = new THREE.Mesh(
-        new THREE.CircleGeometry(station.radius * 0.74, 40),
-        new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: 0.1,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      );
+      const discMat = padMaterial(color, 0.1);
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(station.radius * 0.74, 40), discMat);
       disc.rotation.x = -Math.PI / 2;
       disc.position.set(station.pos.x, station.pos.y + 0.045, station.pos.z);
 
@@ -63,21 +52,13 @@ export class StationViews {
           1,
           true,
         ),
-        // Normal blending, not additive: the hall is bright, and an additive
-        // column over the sky washes out to nothing.
-        new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: 0.1,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
+        padMaterial(color, 0.1),
       );
       beam.position.set(station.pos.x, station.pos.y + BEAM_HEIGHT / 2, station.pos.z);
 
       this.group.add(ring, disc, beam);
       this.group.add(label(station.format.toUpperCase(), color, station.pos));
-      this.pads.push({ format: station.format, ring, disc, beam });
+      this.pads.push({ format: station.format, ring, ringMat, discMat, beamMat: beam.material });
     }
     this.group.visible = false;
     scene.add(this.group);
@@ -88,25 +69,34 @@ export class StationViews {
   }
 
   /**
-   * `focused` is the pad under the local body: it brightens and breathes faster
-   * so the prompt has something to agree with. `searching` fades the pads that
-   * are not the one being waited on.
+   * `focused` is the pad under the local body: it brightens and breathes faster,
+   * so the prompt has something to agree with.
    */
-  sync(focused: MatchFormat | null, searching: boolean, time: number): void {
+  sync(focused: MatchFormat | null, time: number): void {
     for (const pad of this.pads) {
       const on = pad.format === focused;
       const pulse = 0.5 + 0.5 * Math.sin(time * (on ? 5.5 : 2.2));
-      const dim = searching && !on ? 0.45 : 1;
-      opacity(pad.ring, (on ? 0.95 : 0.55) * dim);
-      opacity(pad.disc, (on ? 0.22 : 0.1) * dim);
-      opacity(pad.beam, (on ? 0.2 + pulse * 0.06 : 0.1) * dim);
+      pad.ringMat.opacity = on ? 0.95 : 0.55;
+      pad.discMat.opacity = on ? 0.22 : 0.1;
+      pad.beamMat.opacity = on ? 0.2 + pulse * 0.06 : 0.1;
       pad.ring.scale.setScalar(on ? 1 + pulse * 0.03 : 1);
     }
   }
 }
 
-function opacity(mesh: THREE.Mesh, value: number): void {
-  (mesh.material as THREE.MeshBasicMaterial).opacity = value;
+/**
+ * Flat, unlit, see-through, and always double sided: the pads are paint, not
+ * geometry. Normal blending rather than additive - the hall is bright, and an
+ * additive column over the sky washes out to nothing.
+ */
+function padMaterial(color: number, opacity: number): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
 }
 
 /** A camera-facing label, drawn once into a canvas so no font is loaded. */
@@ -123,7 +113,6 @@ function label(text: string, color: number, at: { x: number; y: number; z: numbe
     ctx.shadowColor = hex;
     ctx.shadowBlur = 18;
     ctx.fillStyle = hex;
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
     ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
   }
   const texture = new THREE.CanvasTexture(canvas);
