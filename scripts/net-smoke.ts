@@ -979,13 +979,18 @@ function freePort(): Promise<number> {
 }
 
 // --- 2v2: four ready peers in one room; each format drains on its own ---
-await withEnv({ MAX_QUEUED_PER_IP: '6' }, async () => {
+// No raised queue cap here: four sessions from one address have to fit under
+// the default, or a 2v2 group on one network can never form. The addresses are
+// named through TRUST_PROXY so the 1v1 pair can queue from its own.
+await withEnv({ TRUST_PROXY: '1' }, async () => {
   const server = await startServer(0);
   try {
-    const redA = await connect(server.port, 'RED-A', undefined, undefined, { queue: false });
-    const redB = await connect(server.port, 'RED-B', undefined, undefined, { queue: false });
-    const cyanA = await connect(server.port, 'CYAN-A', undefined, undefined, { queue: false });
-    const cyanB = await connect(server.port, 'CYAN-B', undefined, undefined, { queue: false });
+    const group = '198.51.100.30';
+    const pair = '198.51.100.31';
+    const redA = await connect(server.port, 'RED-A', undefined, group, { queue: false });
+    const redB = await connect(server.port, 'RED-B', undefined, group, { queue: false });
+    const cyanA = await connect(server.port, 'CYAN-A', undefined, group, { queue: false });
+    const cyanB = await connect(server.port, 'CYAN-B', undefined, group, { queue: false });
 
     // Staggered so the queue order - and so the sides - are the ones named here.
     const duo = async (client: TestClient): Promise<void> => {
@@ -1002,9 +1007,21 @@ await withEnv({ MAX_QUEUED_PER_IP: '6' }, async () => {
       `red ${redA.info ? 'matched' : 'waiting'}, ${redA.errors.join(' | ') || 'no errors'}`,
     );
 
+    // The fourth queues without readying, so all four are waiting at once.
+    send(cyanB, { t: 'queue', name: 'CYAN-B', format: '2v2' });
+    await wait(150);
+    check(
+      'a full 2v2 group queues from one address',
+      [redA, redB, cyanA, cyanB].every(
+        (client) => client.errors.length === 0 && client.info === null,
+      ),
+      [redA, redB, cyanA, cyanB].flatMap((client) => client.errors).join(' | ') ||
+        'four waiting, no errors',
+    );
+
     // A ready 1v1 pair queued behind the forming group must not wait for it.
-    const alpha = await connect(server.port, 'ALPHA', undefined, undefined, { queue: false });
-    const bravo = await connect(server.port, 'BRAVO', undefined, undefined, { queue: false });
+    const alpha = await connect(server.port, 'ALPHA', undefined, pair, { queue: false });
+    const bravo = await connect(server.port, 'BRAVO', undefined, pair, { queue: false });
     send(alpha, { t: 'queue', name: 'ALPHA', format: '1v1' });
     send(alpha, { t: 'ready', ready: true });
     send(bravo, { t: 'queue', name: 'BRAVO', format: '1v1' });
@@ -1045,11 +1062,26 @@ await withEnv({ MAX_QUEUED_PER_IP: '6' }, async () => {
       `vs ${named(redA.info?.opponents)} with ${named(redA.info?.teammates)}`,
     );
 
-    await until(() => redA.snapshot !== null, 2000);
+    await until(
+      () => [redA, redB, cyanA, cyanB].every((client) => client.snapshot !== null),
+      2000,
+    );
     check(
       'the 2v2 snapshot carries all four players',
       redA.snapshot?.players.length === 4,
       `${redA.snapshot?.players.length ?? 0} players in the snapshot`,
+    );
+
+    // Two teammates on one pad would start inside each other; the spawn draw
+    // has to hand each player on a side its own.
+    const spot = (client: TestClient): string => {
+      const me = client.snapshot?.players.find((p) => p.id === client.info?.playerId);
+      return me ? `${me.pos.x.toFixed(2)},${me.pos.z.toFixed(2)}` : 'none';
+    };
+    check(
+      '2v2 teammates start on different pads',
+      spot(redA) !== 'none' && spot(redA) !== spot(redB) && spot(cyanA) !== spot(cyanB),
+      `red ${spot(redA)} / ${spot(redB)}, cyan ${spot(cyanA)} / ${spot(cyanB)}`,
     );
 
     for (const client of [redA, redB, cyanA, cyanB, alpha, bravo]) client.ws.close();

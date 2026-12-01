@@ -424,7 +424,7 @@ PASS  death and spectate shots keep a readable standoff
                                                 2.47 m closest lens-to-subject over 10680 shots
 ```
 
-`npm run net-smoke` — 57/57 checks pass against the real server. Twenty-three cover
+`npm run net-smoke` — 59/59 checks pass against the real server. Twenty-three cover
 the duel and the room it runs in: pairing, opposite teams, snapshots,
 authoritative movement, forged damage ignored, nonsense input clamped, malformed
 messages survived, a rocket blast arriving at both clients as an event, a
@@ -452,10 +452,12 @@ queued players are not paired until both opt in, one ready player keeps waiting
 with the roster showing it, both ready players are paired, and leaving the queue
 clears readiness. Three more cover what a re-queue must remember and what the
 server may accept: readiness survives a reconnect while queued, the queued format
-reaches the roster, and a 2v2 queue is accepted. Five cover 2v2 matchmaking: a
-group waits for its fourth player, a forming 2v2 group does not hold up a ready
-1v1 pair behind it, four ready players share one room two a side, each player is
-told both opponents and their teammate, and the snapshot carries all four.
+reaches the roster, and a 2v2 queue is accepted. Seven cover 2v2 matchmaking: a
+group waits for its fourth player, all four queue from one address under the
+default cap, a forming 2v2 group does not hold up a ready 1v1 pair behind it,
+four ready players share one room two a side, each player is told both opponents
+and their teammate, the snapshot carries all four, and both teammates on a side
+start on different spawn pads.
 
 `npm run typecheck` is clean under `strict` with `noUnusedLocals`, and
 `npm run build` produces `dist/` (`583 kB` JS, `15.0 kB` CSS before gzip).
@@ -574,7 +576,7 @@ duel - up to four players - with bot practice alongside it.
 | `PORT` | `8080` | Port to listen on, all interfaces |
 | `TRUST_PROXY` | off | Take the client address from `X-Forwarded-For`; set it behind a proxy, leave it off on a bare host |
 | `MAX_CONNECTIONS_PER_IP` | `8` | Live sockets allowed from one address |
-| `MAX_QUEUED_PER_IP` | `2` | Sessions one address may have waiting in the queue; four players on one network need `4` or more for 2V2 |
+| `MAX_QUEUED_PER_IP` | `4` | Sessions one address may have waiting in the queue; the default fits a full 2V2 group, raise it if several groups share one network |
 | `MAX_QUEUE` | `100` | Queue length at which new players are turned away |
 | `HEARTBEAT_MS` | `15000` | Ping interval; a peer that misses one is dropped |
 | `SHUTDOWN_GRACE_MS` | `3000` | How long `SIGTERM` waits for close frames before forcing |

@@ -160,7 +160,9 @@ export function startServer(
 ): Promise<ServerHandle> {
   const trustProxy = envFlag('TRUST_PROXY');
   const maxConnectionsPerIp = envInt('MAX_CONNECTIONS_PER_IP', 8);
-  const maxQueuedPerIp = envInt('MAX_QUEUED_PER_IP', 2);
+  // Four by default: a full 2v2 group can queue from one address, which is what
+  // four tabs on one machine - or four players on one network - look like.
+  const maxQueuedPerIp = envInt('MAX_QUEUED_PER_IP', 4);
   const maxQueue = envInt('MAX_QUEUE', 100, 2);
   const heartbeatMs = envInt('HEARTBEAT_MS', 15_000, 50);
   const shutdownGraceMs = envInt('SHUTDOWN_GRACE_MS', 3_000, 0);
