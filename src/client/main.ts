@@ -377,17 +377,9 @@ function cancelSearch(): void {
     leaveToLobby();
     return;
   }
-  const socket = transport;
-  const wasConnected = socket.connected;
-  socket.cancelQueue();
-  if (!wasConnected) {
-    // Nothing live to keep: drop the retry loop instead of letting the chip
-    // flicker between reconnecting and lost while nobody is queued. The token
-    // stays in sessionStorage, so the next SERVER DUEL dials a fresh socket.
-    socket.dispose();
-    transport = null;
-    setNet('OFFLINE');
-  }
+  // The transport decides what to do with the socket: keep a live one, drop a
+  // pending retry, and report OFFLINE itself if it ends up with nothing.
+  transport.cancelQueue();
   setLobby('lobby');
   setStatus('READY');
   if (modeLabel) modeLabel.textContent = 'ONLINE 1V1';
@@ -618,7 +610,13 @@ peerNextButton?.addEventListener('click', (event) => {
 function resumeOnLoad(): void {
   const token = readToken();
   if (!token) return;
-  const next = new SocketTransport({ arena, name: callsign(), token, events: duelEvents() });
+  const next = new SocketTransport({
+    arena,
+    name: callsign(),
+    token,
+    resume: true,
+    events: duelEvents(),
+  });
   activate(next);
   setNet('RESTORING SESSION…');
 }

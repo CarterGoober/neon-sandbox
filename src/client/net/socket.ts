@@ -31,6 +31,8 @@ export interface SocketTransportOptions {
   arena: Arena;
   name: string;
   token: string | null;
+  /** True for a load-time dial whose only job is to find a duel to resume. */
+  resume?: boolean;
   events: DuelEvents;
 }
 
@@ -60,6 +62,8 @@ export class SocketTransport implements Transport {
   private readonly events: DuelEvents;
   /** Set when the page asks to queue; flushed once the socket is greeted. */
   private wantQueue = false;
+  /** Cleared by the first welcome: the load-time dial has done its job. */
+  private resuming: boolean;
 
   private snapshots: Snapshot[] = [];
   private pendingEvents: SimEvent[] = [];
@@ -78,6 +82,7 @@ export class SocketTransport implements Transport {
     this.arena = options.arena;
     this.name = options.name;
     this.token = options.token;
+    this.resuming = options.resume === true;
     this.events = options.events;
     this.connect();
   }
@@ -194,21 +199,47 @@ export class SocketTransport implements Transport {
   queue(name?: string): void {
     if (name) this.name = name;
     this.wantQueue = true;
+    if (!this.connected) {
+      // A cancelled search can leave the socket down, so dial again - but only
+      // when there is no socket at all. A socket that is still connecting, or a
+      // retry already on the clock, owns the next attempt: starting a second
+      // one here would orphan the first and leave two open connections. The
+      // welcome handler flushes the queue request once it is greeted.
+      if (this.ws === null && this.retryTimer === null) this.connect();
+      return;
+    }
     this.send({ t: 'queue', name: this.name });
   }
 
-  /** True while the socket is open, so the page can decide whether to keep it. */
-  get connected(): boolean {
+  private get connected(): boolean {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
   }
 
   /**
-   * Leave matchmaking without closing the socket: the session, and the token a
-   * refresh would use to resume, stay put - the player is just done waiting.
+   * True while the connection serves a purpose: a queued search, a load-time
+   * resume attempt, or a duel already under way. An idle lobby socket is not
+   * wanted, so it is allowed to stay down instead of reconnecting forever.
+   */
+  private get wanted(): boolean {
+    return this.wantQueue || this.resuming || this.localId !== '';
+  }
+
+  /**
+   * Leave matchmaking without closing a live socket: the session, and the token
+   * a refresh would use to resume, stay put - the player is just done waiting.
+   * With no live socket there is nothing to keep, so any pending retry is
+   * dropped and the chip reports what is actually true: offline.
    */
   cancelQueue(): void {
     this.wantQueue = false;
     this.send({ t: 'leave' });
+    if (this.wanted) return; // A duel still owns this socket.
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    // A socket that is still connecting is kept: it reports itself when it opens.
+    if (this.ws === null) this.events.onStatus?.('OFFLINE');
   }
 
   dispose(): void {
@@ -220,7 +251,7 @@ export class SocketTransport implements Transport {
   }
 
   private connect(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.ws !== null) return;
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(`${protocol}//${location.host}/ws`);
     this.ws = socket;
@@ -245,6 +276,12 @@ export class SocketTransport implements Transport {
       if (this.ws !== socket) return;
       this.ws = null;
       if (this.disposed) return;
+      if (!this.wanted) {
+        // Idle in the lobby: nobody is waiting on this socket, so do not
+        // announce a reconnect - and do not fight another tab over the session.
+        this.events.onStatus?.('OFFLINE');
+        return;
+      }
       this.events.onStatus?.('CONNECTION LOST · RECONNECTING');
       this.scheduleReconnect();
     });
@@ -272,6 +309,7 @@ export class SocketTransport implements Transport {
     switch (message.t) {
       case 'welcome':
         this.token = message.token;
+        this.resuming = false;
         this.events.onWelcome?.(message.token);
         if (message.version !== PROTOCOL_VERSION) {
           this.events.onError?.('Server protocol mismatch - reload the page.');
