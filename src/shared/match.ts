@@ -306,13 +306,10 @@ export class Match {
     // a side respawn on the same tick, and two bodies on one pad start inside
     // each other.
     const taken = this.players.filter((p) => p.team === team && p.alive).map((p) => p.pos);
-    const free = this.arena.spawns.filter(
-      (spawn) => !taken.some((pos) => distance(spawn.pos, pos) < 2),
-    );
-    const pads = free.length > 0 ? free : this.arena.spawns;
-    let best = pads[0];
+    let best = this.arena.spawns[0];
     let bestScore = -Infinity;
-    for (const spawn of pads) {
+    for (const spawn of this.arena.spawns) {
+      if (taken.some((pos) => distance(spawn.pos, pos) < 2)) continue;
       let nearest = Infinity;
       for (const enemy of enemies) nearest = Math.min(nearest, distance(spawn.pos, enemy.pos));
       const score = enemies.length > 0 ? nearest : this.rng();

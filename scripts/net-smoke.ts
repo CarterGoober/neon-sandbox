@@ -1036,7 +1036,10 @@ await withEnv({ TRUST_PROXY: '1' }, async () => {
       `1v1 room ${alpha.info?.roomId ?? 'none'}, 2v2 still waiting ${redA.info === null && cyanB.info === null}`,
     );
 
-    await duo(cyanB);
+        // The fourth is already queued from the check above; readying it finishes
+    // the group.
+    send(cyanB, { t: 'ready', ready: true });
+
     const formed = await until(
       () => [redA, redB, cyanA, cyanB].every((client) => client.info !== null),
       3000,
