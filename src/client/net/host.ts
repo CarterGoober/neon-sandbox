@@ -41,6 +41,8 @@ export class HostTransport implements Transport {
   private lastGuestSeq = 0;
   private nextSendAt = 0;
   private finished = false;
+  /** The guest has no world of its own, so its first snapshot carries it. */
+  private sentDestruction = false;
 
   constructor(options: HostOptions) {
     this.options = options;
@@ -128,12 +130,12 @@ export class HostTransport implements Transport {
       this.nextSendAt = this.match.now + 1 / SEND_HZ;
       const events = this.pendingEvents;
       this.pendingEvents = [];
-      this.link.send({
-        t: 'snapshot',
-        snapshot: this.snapshots[this.snapshots.length - 1] ?? this.match.snapshot(),
-        ack: this.lastGuestSeq,
-        events,
-      });
+      const base = this.snapshots[this.snapshots.length - 1] ?? this.match.snapshot();
+      const snapshot = this.sentDestruction
+        ? base
+        : { ...base, destroyed: this.match.arena.destruction.all() };
+      this.sentDestruction = true;
+      this.link.send({ t: 'snapshot', snapshot, ack: this.lastGuestSeq, events });
     }
 
     if (this.match.phase === 'over') this.end('rounds');

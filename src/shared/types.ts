@@ -204,4 +204,10 @@ export interface Snapshot {
   phase: RoundPhase;
   /** Sim time the intermission ends; 0 while a round is live. */
   phaseEndsAt: number;
+  /**
+   * Every cell already destroyed. Only sent on the first snapshot a client
+   * receives (join or reconnect), so a late arrival inherits the battlefield
+   * instead of seeing an intact map; afterwards craters come from events.
+   */
+  destroyed?: number[];
 }

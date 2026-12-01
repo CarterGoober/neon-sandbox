@@ -103,13 +103,22 @@ function moveAxis(
 
   for (const solid of arena.solids) {
     if (!overlaps(p.pos, height, solid)) continue;
-    // A wall blown open is a doorway. Only sideways motion passes: the floor
-    // stays solid underfoot so a crater is not a pit trap.
-    if (
-      axis !== 'y' &&
-      arena.destruction?.isOpen(p.pos.x, p.pos.y + height * 0.5, p.pos.z)
-    ) {
-      continue;
+    // A wall blown open is a doorway. The cell tested is the one inside *this*
+    // box at the contact face and at body height: a hole in the wall lets the
+    // body through, floor craters do not switch off the walls, and an intact
+    // section of the same wall still stops you. Only sideways motion passes, so
+    // a crater is never a pit trap.
+    if (axis !== 'y' && arena.destruction) {
+      const probeY = Math.max(
+        solid.min.y + 0.05,
+        Math.min(p.pos.y + height * 0.5, solid.max.y - 0.05),
+      );
+      const edge = amount > 0 ? solid.min[axis] + 0.05 : solid.max[axis] - 0.05;
+      const open =
+        axis === 'x'
+          ? arena.destruction.isOpen(edge, probeY, p.pos.z)
+          : arena.destruction.isOpen(p.pos.x, probeY, edge);
+      if (open) continue;
     }
 
     if (axis === 'y') {

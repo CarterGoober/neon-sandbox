@@ -19,6 +19,7 @@ import {
   pitState,
 } from '../src/shared/burial';
 import { MOVE, stepMovement } from '../src/shared/movement';
+import { Destruction } from '../src/shared/destruction';
 import type { Arena } from '../src/shared/arena';
 import type { Aabb, InputFrame, PlayerState, Vec3 } from '../src/shared/types';
 
@@ -1022,6 +1023,48 @@ function input(partial: Partial<InputFrame>): InputFrame {
     arena.destruction.size === afterKill && afterKill > 0,
     `${arena.destruction.size} cells still destroyed in round ${match.round}`,
   );
+
+  // Craters replicate: a joiner inherits the dead cells and sees the same map.
+  {
+    const clone = new Destruction();
+    clone.load(arena.destruction.all());
+    const sample = blast?.at ?? { x: 0, y: 0, z: 0 };
+    check(
+      'a joining client inherits the destruction that already happened',
+      clone.size === arena.destruction.size &&
+        clone.size > 0 &&
+        clone.isOpen(sample.x, sample.y, sample.z) === arena.destruction.isOpen(sample.x, sample.y, sample.z),
+      `${clone.size} cells replicated, sample open ${clone.isOpen(sample.x, sample.y, sample.z)}`,
+    );
+  }
+
+  // A wall you blow open is a doorway; an intact wall is still a wall.
+  {
+    const wallArena = createSandboxArena();
+    const wallMatch = new Match(wallArena, 53);
+    const walker = wallMatch.addPlayer({ id: 'walker', name: 'WALKER', team: 0 });
+    walker.pos = { x: 10, y: 0, z: -21.4 };
+    walker.vel = { x: 0, y: 0, z: 0 };
+
+    const walk = (ticks: number): number => {
+      let deepest = walker.pos.z;
+      for (let i = 0; i < ticks; i++) {
+        wallMatch.setInput(walker.id, input({ forward: 1, yaw: 0 }));
+        wallMatch.tick(DT);
+        deepest = Math.min(deepest, walker.pos.z);
+      }
+      return deepest;
+    };
+
+    const blocked = walk(30);
+    wallArena.destruction.carve({ x: 10, y: 1, z: -23.5 }, 1.5, 340);
+    const through = walk(45);
+    check(
+      'a wall blown open is a doorway, an intact wall is not',
+      blocked > -22.9 && through < -23.4,
+      `stopped at z ${blocked.toFixed(2)} intact, reached z ${through.toFixed(2)} after the blast`,
+    );
+  }
 
   // A brand new match is fought on an intact map.
   new Match(arena, 41);

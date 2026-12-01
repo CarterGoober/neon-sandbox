@@ -236,7 +236,10 @@ material samples it through a 3D mask texture and draws carved cells as dark cut
 earth, so a blast leaves a blocky crater in the floor, a scoop out of a crate or a
 hole through a wall. `traceShot` lets a round pass through a blown-out cell, and
 `stepMovement` lets a player walk through one: a wall you opened is a doorway.
-Damage persists between rounds and is cleared only when a new match starts.
+Damage persists between rounds and is cleared only when a new match starts; a
+player who joins or reconnects mid-match receives the dead cells with their first
+snapshot, so an arrival never sees the map intact while everyone else stands in a
+crater field.
 
 Carving is a pure function of the blast centre, radius and a per-blast cell cap,
 so every client arrives at exactly the same crater from the `explosion` event - no
@@ -361,7 +364,7 @@ slide cooldown blocks immediate re-slide: yes
 slide from a standstill is refused: yes
 ```
 
-`npm run smoke` — 51/51 checks pass, including the round rules, camera placement,
+`npm run smoke` — 53/53 checks pass, including the round rules, camera placement,
 burial schedule and excavation, destruction and rockets, cover, movement,
 difficulty and bot regressions:
 

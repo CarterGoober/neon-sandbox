@@ -29,6 +29,8 @@ export class InputController {
   private fireHeld = false;
   private locked = false;
   private seq = 0;
+  /** Mouse deltas before this are the pointer-capture warp, not the player. */
+  private ignoreMovesUntil = 0;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -140,6 +142,11 @@ export class InputController {
     if (!this.locked) {
       this.keys.clear();
       this.fireHeld = false;
+    } else {
+      // Capturing the pointer warps it to the middle of the screen and reports
+      // that jump as mouse movement, which used to fling the view wherever the
+      // cursor happened to be when you clicked. Ignore the first frames.
+      this.ignoreMovesUntil = performance.now() + 120;
     }
     this.onLockChange(this.locked);
   };
@@ -164,8 +171,12 @@ export class InputController {
   };
 
   private handleMouseMove = (event: MouseEvent): void => {
-    if (!this.locked) return;
-    this.yaw -= event.movementX * SENSITIVITY;
-    this.pitch = clamp(this.pitch - event.movementY * SENSITIVITY, -1.3, 1.3);
+    if (!this.locked || performance.now() < this.ignoreMovesUntil) return;
+    // A single event carrying more than a screenful is the browser moving the
+    // pointer, not a flick.
+    const dx = clamp(event.movementX, -250, 250);
+    const dy = clamp(event.movementY, -250, 250);
+    this.yaw -= dx * SENSITIVITY;
+    this.pitch = clamp(this.pitch - dy * SENSITIVITY, -1.3, 1.3);
   };
 }

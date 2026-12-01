@@ -82,6 +82,7 @@ export class GuestTransport implements Transport {
         time: 0,
         tick: 0,
         players: [],
+        projectiles: [],
         score: [0, 0],
         round: 1,
         roundWins: [0, 0],
@@ -180,6 +181,8 @@ export class GuestTransport implements Transport {
   }
 
   private ingest(snapshot: Snapshot, ack: number, events: SimEvent[]): void {
+    // The host's first snapshot carries the battlefield it has already damaged.
+    if (snapshot.destroyed) this.arena.destruction.load(snapshot.destroyed);
     this.snapshots.push(snapshot);
     if (this.snapshots.length > 40) this.snapshots.shift();
     if (events.length > 0) this.pendingEvents.push(...events);

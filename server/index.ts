@@ -153,7 +153,6 @@ export function startServer(
   const shutdownGraceMs = envInt('SHUTDOWN_GRACE_MS', 3_000, 0);
   const staticDir = options.staticDir ?? resolve(process.cwd(), 'dist');
 
-  const arena = createSandboxArena();
   const byToken = new Map<string, Session>();
   const byPlayer = new Map<string, Session>();
   const queue: Session[] = [];
@@ -217,7 +216,9 @@ export function startServer(
   const startRoom = (a: Session, b: Session): void => {
     const id = randomBytes(4).toString('hex');
     const seed = Number.parseInt(randomBytes(3).toString('hex'), 16);
-    const room = new Room(id, arena, seed, roomClosed);
+    // Every duel gets its own arena: destruction is per-match state, so rooms
+    // must not share (or reset) each other's craters.
+    const room = new Room(id, createSandboxArena(), seed, roomClosed);
     rooms.set(id, room);
     a.room = room;
     b.room = room;

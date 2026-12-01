@@ -6,6 +6,7 @@ import { CharacterView, paletteForTeam } from './render/character';
 import { Effects } from './render/effects';
 import { Debris, RocketView, syncDamage } from './render/damage';
 import { BLAST_CELL_CAP } from '../shared/match';
+import { CHIP_CELLS } from '../shared/destruction';
 import { Hud } from './ui/hud';
 import { InputController } from './input';
 import { LocalTransport } from './net/local';
@@ -690,7 +691,7 @@ function handleEvents(events: SimEvent[]): void {
       audio.explosion(near);
       shake = Math.min(1.3, shake + near * 1.1);
     } else if (event.type === 'chip') {
-      arena.destruction.carve(event.at, event.carve, 6);
+      arena.destruction.carve(event.at, event.carve, CHIP_CELLS);
       effects.chip(event.at);
       debris.burst(event.at, 3, 0x8b7355, 3);
     } else if (event.type === 'kill') {
@@ -855,7 +856,7 @@ function frame(nowMs: number): void {
 
   hud.tick(dt);
   effects.update(dt);
-  debris.update(dt);
+  debris.update(dt, arena);
   rockets.sync(active ? active.latest().projectiles : []);
   syncDamage(arena.destruction);
   view.renderer.render(view.scene, view.camera);

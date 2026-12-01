@@ -82,7 +82,7 @@ export class Room {
     for (const peer of this.peers.values()) {
       peer.send({ t: 'match', info: this.infoFor(peer.playerId, false) });
     }
-    this.sendSnapshot();
+    this.sendSnapshot(this.match.arena.destruction.all());
   }
 
   /** Rebind a returning socket to its existing player. */
@@ -90,7 +90,8 @@ export class Room {
     this.peers.set(peer.playerId, peer);
     this.absentAt.delete(peer.playerId);
     peer.send({ t: 'match', info: this.infoFor(peer.playerId, true) });
-    this.sendSnapshot();
+    // A returning client gets the battlefield as it stands, not a fresh map.
+    this.sendSnapshot(this.match.arena.destruction.all());
     this.broadcast({ t: 'opponent', state: 'back' }, peer.playerId);
   }
 
@@ -159,9 +160,10 @@ export class Room {
     };
   }
 
-  private sendSnapshot(): void {
+  private sendSnapshot(destroyed?: number[]): void {
     if (this.peers.size === 0) return;
-    const snapshot = this.match.snapshot();
+    const base = this.match.snapshot();
+    const snapshot = destroyed ? { ...base, destroyed } : base;
     const events = this.outbox;
     this.outbox = [];
     for (const peer of this.peers.values()) {

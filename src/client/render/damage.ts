@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Arena } from '../../shared/arena';
 import { VOX_BOUNDS, type Destruction } from '../../shared/destruction';
 import type { Projectile, Vec3 } from '../../shared/types';
 
@@ -114,6 +115,8 @@ export class Debris {
   private readonly chunks: Chunk[] = [];
   private readonly tmp = new THREE.Matrix4();
   private readonly quat = new THREE.Quaternion();
+  private readonly euler = new THREE.Euler();
+  private readonly size = new THREE.Vector3();
   private color = new THREE.Color(0x7a5c3f);
 
   constructor(scene: THREE.Scene) {
@@ -163,14 +166,32 @@ export class Debris {
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
-  update(dt: number): void {
+  update(dt: number, arena?: Arena): void {
     const step = Math.min(dt, 1 / 30);
     for (let i = 0; i < DEBRIS_CAP; i++) {
       const chunk = this.chunks[i];
       if (!chunk || chunk.ttl <= 0) continue;
       chunk.ttl -= step;
       chunk.v.y -= 26 * step;
+      const fromY = chunk.p.y;
       chunk.p.addScaledVector(chunk.v, step);
+
+      // Land on whatever surface is under it - floor, a crate, the dais - but
+      // only when crossing that surface downwards, so a chunk spawned inside a
+      // crater never pops out of the top of a wall.
+      if (chunk.v.y < 0 && arena) {
+        for (const solid of arena.solids) {
+          if (chunk.p.x < solid.min.x || chunk.p.x > solid.max.x) continue;
+          if (chunk.p.z < solid.min.z || chunk.p.z > solid.max.z) continue;
+          if (fromY < solid.max.y - 0.02 || chunk.p.y >= solid.max.y) continue;
+          chunk.p.y = solid.max.y + chunk.r;
+          chunk.v.y = Math.abs(chunk.v.y) * 0.3;
+          chunk.v.x *= 0.7;
+          chunk.v.z *= 0.7;
+          chunk.spin.multiplyScalar(0.7);
+          break;
+        }
+      }
       if (chunk.p.y < chunk.r) {
         chunk.p.y = chunk.r;
         chunk.v.y = Math.abs(chunk.v.y) * 0.32;
@@ -179,11 +200,10 @@ export class Debris {
         chunk.spin.multiplyScalar(0.7);
       }
       const life = Math.max(0, chunk.ttl / chunk.max);
-      const size = chunk.r * (0.4 + 0.6 * Math.min(1, life * 3));
-      this.quat.setFromEuler(
-        new THREE.Euler(chunk.spin.x * chunk.ttl, chunk.spin.y * chunk.ttl, chunk.spin.z * chunk.ttl),
-      );
-      this.tmp.compose(chunk.p, this.quat, new THREE.Vector3(size, size, size));
+      this.euler.set(chunk.spin.x * chunk.ttl, chunk.spin.y * chunk.ttl, chunk.spin.z * chunk.ttl);
+      this.quat.setFromEuler(this.euler);
+      this.size.setScalar(chunk.r * (0.4 + 0.6 * Math.min(1, life * 3)));
+      this.tmp.compose(chunk.p, this.quat, this.size);
       this.mesh.setMatrixAt(i, this.tmp);
       if (chunk.ttl <= 0) {
         this.tmp.makeScale(0, 0, 0);

@@ -92,6 +92,7 @@ export class SocketTransport implements Transport {
         time: 0,
         tick: 0,
         players: [],
+        projectiles: [],
         score: [0, 0],
         round: 1,
         roundWins: [0, 0],
@@ -303,6 +304,8 @@ export class SocketTransport implements Transport {
 
   private ingest(message: Extract<ServerMessage, { t: 'snapshot' }>): void {
     const snapshot = message.snapshot;
+    // First snapshot after joining or reconnecting: adopt the battlefield.
+    if (snapshot.destroyed) this.arena.destruction.load(snapshot.destroyed);
     this.snapshots.push(snapshot);
     if (this.snapshots.length > 40) this.snapshots.shift();
     if (message.events.length > 0) this.pendingEvents.push(...message.events);

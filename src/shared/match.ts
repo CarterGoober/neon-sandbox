@@ -16,6 +16,7 @@ import type {
 } from './types';
 import { DEFAULT_LOADOUT, PLAYER_LOADOUT, WEAPONS, initialAmmo } from './weapons';
 import { MOVE, stepMovement } from './movement';
+import { CHIP_CELLS, CHIP_RADIUS } from './destruction';
 import {
   cameraPose,
   gunDamage,
@@ -238,6 +239,9 @@ export class Match {
       return;
     }
 
+    // Rockets in the air when the round ends do not hang frozen over the map
+    // for the whole break.
+    this.projectiles = [];
     this.phase = 'intermission';
     this.phaseEndsAt = this.now + this.intermissionSeconds;
   }
@@ -415,7 +419,7 @@ export class Match {
         this.applyDamage(p, trace.targetId, damage, trace.zone ?? 'torso', trace.point, def.id);
       } else {
         // Rounds bite into the world where they land.
-        const chip = this.arena.destruction.carve(trace.point, 0.42, 6);
+        const chip = this.arena.destruction.carve(trace.point, CHIP_RADIUS, CHIP_CELLS);
         if (chip.length > 0) this.events.push({ type: 'chip', at: trace.point, carve: 0.42 });
       }
       rays.push(ray);

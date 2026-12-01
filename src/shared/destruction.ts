@@ -31,6 +31,10 @@ export const VOX_BOUNDS = {
   nz: 96,
 } as const;
 
+/** A bullet impact: a fist-sized chip out of whatever it hit. */
+export const CHIP_RADIUS = 0.34;
+export const CHIP_CELLS = 3;
+
 const { x0, y0, z0, nx, ny, nz } = VOX_BOUNDS;
 
 const cellIndex = (ix: number, iy: number, iz: number): number => ix + nx * (iy + ny * iz);
