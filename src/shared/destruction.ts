@@ -59,6 +59,22 @@ export function keyAt(x: number, y: number, z: number): number {
   return cellIndex(c.ix, c.iy, c.iz);
 }
 
+/** Key for a cell index, without clamping: the renderer works on the grid. */
+export function keyOf(ix: number, iy: number, iz: number): number {
+  return cellIndex(ix, iy, iz);
+}
+
+/** Cell index for a key, the inverse of keyOf. */
+export function indicesOf(key: number): CellIndex {
+  const ix = key % nx;
+  const rest = (key - ix) / nx;
+  const iy = rest % ny;
+  return { ix, iy, iz: (rest - iy) / ny };
+}
+
+/** Grid size, exposed so the renderer can walk neighbours safely. */
+export const VOX_COUNTS = { nx, ny, nz } as const;
+
 export function keyCentre(key: number): Vec3 {
   const ix = key % nx;
   const rest = (key - ix) / nx;
@@ -153,8 +169,16 @@ export class Destruction {
     return this.dead.size;
   }
 
+  /** The collision boxes the field was built from, for the renderer. */
+  private boxes: readonly Aabb[] = [];
+
+  get solids(): readonly Aabb[] {
+    return this.boxes;
+  }
+
   /** Mark every cell covered by the arena's collision boxes. */
   linkSolids(solids: readonly Aabb[]): void {
+    this.boxes = solids;
     for (const box of solids) {
       const minIx = Math.max(0, Math.floor((box.min.x - x0) / VOX));
       const maxIx = Math.min(nx - 1, Math.ceil((box.max.x - x0) / VOX) - 1);
@@ -187,6 +211,39 @@ export class Destruction {
   /** Is this cell index already gone? Used by the renderer. */
   isDeadKey(key: number): boolean {
     return this.dead.has(key);
+  }
+
+  /** Is this cell index inside a collision volume at all? */
+  isSolidKey(key: number): boolean {
+    return this.solid[key] === 1;
+  }
+
+  /**
+   * The cells among `keys` that had a face on the surface before they went: at
+   * least one of their six neighbours is open air. Interior cells were never
+   * visible, so only these become falling blocks.
+   */
+  surface(keys: readonly number[]): number[] {
+    const out: number[] = [];
+    for (const key of keys) {
+      const { ix, iy, iz } = indicesOf(key);
+      if (
+        !this.solidAt(ix + 1, iy, iz) ||
+        !this.solidAt(ix - 1, iy, iz) ||
+        !this.solidAt(ix, iy + 1, iz) ||
+        !this.solidAt(ix, iy - 1, iz) ||
+        !this.solidAt(ix, iy, iz + 1) ||
+        !this.solidAt(ix, iy, iz - 1)
+      ) {
+        out.push(key);
+      }
+    }
+    return out;
+  }
+
+  private solidAt(ix: number, iy: number, iz: number): boolean {
+    if (ix < 0 || ix >= nx || iy < 0 || iy >= ny || iz < 0 || iz >= nz) return false;
+    return this.solid[cellIndex(ix, iy, iz)] === 1;
   }
 
   /** Remove everything inside a sphere. Returns how many new cells went. */

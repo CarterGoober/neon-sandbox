@@ -229,6 +229,35 @@ export class BurialSequence {
     }
     this.group.add(this.cavity);
 
+    // The ground around the grave is turned soil: a flat collar that runs from
+    // the pit's rim outwards, with the hole itself left open.
+    const rimX = PIT.halfWidth * PIT.cell;
+    const rimZ = PIT.halfLength * PIT.cell;
+    // The opening reaches a little way over the lip: the floor is cut on a cell
+    // grid, so a collar that stopped at the smooth rim left pale floor wedges
+    // between the stepped hole and the soil.
+    const apron = new THREE.Shape();
+    apron.absellipse(0, 0, rimX + 0.36, rimZ + 0.36, 0, Math.PI * 2, false, 0);
+    const opening = new THREE.Path();
+    opening.absellipse(0, 0, rimX - 0.14, rimZ - 0.14, 0, Math.PI * 2, true, 0);
+    apron.holes.push(opening);
+    const apronGeo = new THREE.ShapeGeometry(apron, 32);
+    this.geometries.push(apronGeo);
+    const apronMat = new THREE.MeshStandardMaterial({
+      color: 0x5a4330,
+      roughness: 1,
+      metalness: 0,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.materials.push(apronMat);
+    const apronMesh = new THREE.Mesh(apronGeo, apronMat);
+    apronMesh.rotation.x = -Math.PI / 2;
+    apronMesh.position.set(this.ox, 0.012, this.oz);
+    apronMesh.receiveShadow = true;
+    this.group.add(apronMesh);
+
     // Real dirt voxels: removed as the hole deepens, restored by the refill.
     const cubeGeo = new THREE.BoxGeometry(PIT.cell, PIT.cell, PIT.cell);
     this.geometries.push(cubeGeo);
@@ -367,7 +396,8 @@ export class BurialSequence {
       } else {
         const y = -PIT.cell * 0.5 - (PIT.layers - 1 - (layersLeft - 1)) * PIT.cell;
         m.makeScale(1, layersLeft, 1);
-        m.setPosition(x, y - (layersLeft - 1) * PIT.cell * 0.5, z);
+        // A hair under the floor: the intact columns must not z-fight with it.
+        m.setPosition(x, y - (layersLeft - 1) * PIT.cell * 0.5 - 0.01, z);
       }
       this.voxels.setMatrixAt(i, m);
     }

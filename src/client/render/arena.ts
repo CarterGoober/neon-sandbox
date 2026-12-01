@@ -33,7 +33,8 @@ export function buildArena(arena: Arena, scene: THREE.Scene): THREE.Group {
     roughness: 0.35,
     metalness: 0.1,
   });
-  // Every solid surface can be carved: the same mask darkens the cut cells.
+  // Every solid surface can be carved: carved cells are cut away, and this
+  // earth inside each solid is what shows through the hole.
   for (const material of [floorMat, blockMat, blockAltMat, crateMat]) {
     installDamageShader(material);
   }

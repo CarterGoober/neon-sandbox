@@ -4,7 +4,7 @@ import { createView } from './render/scene';
 import { buildArena } from './render/arena';
 import { CharacterView, paletteForTeam } from './render/character';
 import { Effects } from './render/effects';
-import { Debris, RocketView, syncDamage } from './render/damage';
+import { Crater, Debris, RocketView, syncDamage } from './render/damage';
 import { BLAST_CELL_CAP } from '../shared/match';
 import { PLAYER_LOADOUT } from '../shared/weapons';
 import { CHIP_CELLS } from '../shared/destruction';
@@ -61,6 +61,7 @@ const arena = createSandboxArena();
 buildArena(arena, view.scene);
 const effects = new Effects(view.scene);
 const debris = new Debris(view.scene);
+const crater = new Crater(view.scene);
 const rockets = new RocketView(view.scene);
 const hud = new Hud();
 const audio = new GameAudio();
@@ -871,9 +872,11 @@ function handleEvents(events: SimEvent[]): void {
     } else if (event.type === 'explosion') {
       // Every client carves the same cells from the same numbers, so the hole is
       // identical everywhere without shipping voxel lists over the wire.
-      arena.destruction.carve(event.at, event.carve, BLAST_CELL_CAP);
+      const blasted = arena.destruction.carve(event.at, event.carve, BLAST_CELL_CAP);
       effects.explosion(event.at, event.radius);
-      debris.burst(event.at, 30, 0x7d6047, 8);
+      // The wall's own surface cells come loose as blocks; the rest is dust.
+      debris.release(arena.destruction.surface(blasted), event.at);
+      debris.burst(event.at, 16, 0x8b7355, 7);
       const dx = event.at.x - view.camera.position.x;
       const dy = event.at.y - view.camera.position.y;
       const dz = event.at.z - view.camera.position.z;
@@ -881,8 +884,9 @@ function handleEvents(events: SimEvent[]): void {
       audio.explosion(near);
       shake = Math.min(1.3, shake + near * 1.1);
     } else if (event.type === 'chip') {
-      arena.destruction.carve(event.at, event.carve, CHIP_CELLS);
+      const chipped = arena.destruction.carve(event.at, event.carve, CHIP_CELLS);
       effects.chip(event.at);
+      debris.release(arena.destruction.surface(chipped), event.at, 6);
       debris.burst(event.at, 3, 0x8b7355, 3);
     } else if (event.type === 'kill') {
       const killer = active.getPlayer(event.killerId);
@@ -1063,6 +1067,7 @@ function frame(nowMs: number): void {
   debris.update(dt, arena);
   rockets.sync(active ? active.latest().projectiles : []);
   syncDamage(arena.destruction);
+  crater.sync(arena.destruction);
   view.renderer.render(view.scene, view.camera);
 }
 

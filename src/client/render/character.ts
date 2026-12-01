@@ -316,7 +316,8 @@ export class CharacterView {
       const dx = this.burial.pit.x - this.ragdoll.pos.x;
       const dz = this.burial.pit.z - this.ragdoll.pos.z;
       const gap = Math.hypot(dx, dz);
-      if (gap > 0.12) shove = { x: (dx / gap) * 16, y: 0, z: (dz / gap) * 16 };
+      // A shovel in the back, not a nudge: the body has to clear the lip.
+      if (gap > 0.12) shove = { x: (dx / gap) * 26, y: 0, z: (dz / gap) * 26 };
     }
     const r = this.ragdoll;
     r.update(dt, this.burial ? this.burial.supportAt : () => p.pos.y, shove);
