@@ -335,16 +335,33 @@ const hubView = new CharacterView(view.scene, paletteForTeam(0), arena);
 view.scene.add(hubView.root);
 
 /**
- * Other people waiting are ghosts: up to three stand behind your pad in the
- * roster's order, translucent so the hub still reads as your own spawn. The
- * roster is names and status only, so this is all a ghost can be.
+ * Other people waiting are ghosts: up to three stand beside your pad in the
+ * order they arrived, translucent so the hub still reads as your own spawn.
+ * The roster is names and status only, so this is all a ghost can be.
  */
 const GHOST_SPOTS = [
   { x: 1.15, z: 1.0 },
   { x: -1.15, z: 1.0 },
   { x: -2.1, z: 1.0 },
 ];
+/** The portrait lens is much narrower: the same row would push the outer two out. */
+const PHONE_GHOST_SPOTS = [
+  { x: 1.0, z: 1.0 },
+  { x: -0.6, z: 1.0 },
+  { x: -1.5, z: 1.0 },
+];
 const hubGhosts = new Map<string, { view: CharacterView; state: PlayerState }>();
+
+function standGhosts(): void {
+  const spots = window.innerWidth < 760 ? PHONE_GHOST_SPOTS : GHOST_SPOTS;
+  let index = 0;
+  for (const ghost of hubGhosts.values()) {
+    const spot = spots[index++];
+    if (!spot) break;
+    ghost.state.pos.x = hubPad.pos.x + spot.x;
+    ghost.state.pos.z = hubPad.pos.z + spot.z;
+  }
+}
 
 function syncHubGhosts(players: LobbyPlayer[]): void {
   const self = transport instanceof SocketTransport ? transport.selfId : '';
@@ -358,24 +375,16 @@ function syncHubGhosts(players: LobbyPlayer[]): void {
     hubGhosts.delete(id);
   }
 
-  waiting.forEach((player, index) => {
-    const spot = {
-      x: hubPad.pos.x + GHOST_SPOTS[index].x,
-      z: hubPad.pos.z + GHOST_SPOTS[index].z,
-    };
-    const existing = hubGhosts.get(player.id);
-    if (existing) {
-      existing.state.pos.x = spot.x;
-      existing.state.pos.z = spot.z;
-      return;
-    }
+  for (const player of waiting) {
+    if (hubGhosts.has(player.id)) continue;
     const ghost = new CharacterView(view.scene, paletteForTeam(1), arena, true);
     view.scene.add(ghost.root);
     hubGhosts.set(player.id, {
       view: ghost,
-      state: idlePlayer(player.id, player.name, { x: spot.x, y: 0, z: spot.z }, 0),
+      state: idlePlayer(player.id, player.name, hubPad.pos, 0),
     });
-  });
+  }
+  standGhosts();
 }
 
 /**
@@ -1126,6 +1135,7 @@ window.addEventListener('resize', () => {
   view.camera.aspect = window.innerWidth / window.innerHeight;
   view.camera.updateProjectionMatrix();
   view.renderer.setSize(window.innerWidth, window.innerHeight, false);
+  standGhosts();
 });
 
 openLobby();
