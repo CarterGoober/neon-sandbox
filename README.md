@@ -44,7 +44,9 @@ answer. The host's tab runs the match and the guest plays from it. With
 `npm run server` running, **SERVER DUEL** in two tabs is the hosted version of the
 same duel and needs no code exchange: each tab picks a format, queues, then presses
 **READY UP**, and the match starts once the room is full and everyone is ready -
-two players for 1V1, four for 2V2, two a side. **PRACTICE VS BOTS** starts the offline
+two players for 1V1, four for 2V2, two a side. **WALK AROUND** drops you into that
+shared world: stand on the 1V1 or 2V2 pad by either home spawn and press **E** to
+queue and ready up in one press, and you keep walking while the search runs. **PRACTICE VS BOTS** starts the offline
 match with the same simulation run in the tab. The **1V1 / 2V2** switch above the
 button picks the format for both: 1v1 is you against KILN, 2v2 adds VEX on your
 side and NULL-7 against you. **EASY / MEDIUM / HARD** beneath it picks the bot tier; MEDIUM

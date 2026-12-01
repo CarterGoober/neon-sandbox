@@ -6,6 +6,7 @@ import { CharacterView, paletteForTeam } from './render/character';
 import { Effects } from './render/effects';
 import { Crater, Debris, RocketView, syncDamage } from './render/damage';
 import { BLAST_CELL_CAP } from '../shared/match';
+import { stationAt } from '../shared/stations';
 import { PLAYER_LOADOUT } from '../shared/weapons';
 import { CHIP_CELLS } from '../shared/destruction';
 import { Hud } from './ui/hud';
@@ -36,6 +37,7 @@ import {
   type MatchInfo,
 } from '../shared/protocol';
 import { setBurialCue } from './render/burialSequence';
+import { StationViews } from './render/stations';
 import { clamp, rightFromYaw } from '../shared/math';
 import type { PlayerState, SimEvent, Vec3 } from '../shared/types';
 
@@ -63,6 +65,7 @@ const effects = new Effects(view.scene);
 const debris = new Debris(view.scene);
 const crater = new Crater(view.scene);
 const rockets = new RocketView(view.scene);
+const stations = new StationViews(view.scene);
 const hud = new Hud();
 const audio = new GameAudio();
 
@@ -84,6 +87,8 @@ const queueCancelButton = document.getElementById('queue-cancel') as HTMLButtonE
 const queueReadyButton = document.getElementById('queue-ready') as HTMLButtonElement | null;
 const practiceButton = document.getElementById('practice') as HTMLButtonElement | null;
 const walkButton = document.getElementById('walk') as HTMLButtonElement | null;
+const stationPrompt = document.getElementById('station-prompt');
+const stationLabel = document.getElementById('station-label');
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('#difficulty button[data-difficulty]'),
 );
@@ -303,6 +308,13 @@ window.addEventListener('keydown', (event) => {
   if (event.code !== 'KeyM') return;
   const muted = audio.toggleMute();
   audioState?.classList.toggle('on', muted);
+});
+
+// The interact key belongs to the pad you are standing on. It works while the
+// pointer is locked, which is when the pads are used at all.
+window.addEventListener('keydown', (event) => {
+  if (event.code !== 'KeyE' || event.repeat || !input.isLocked) return;
+  queueAtStation();
 });
 
 /* ------------------------------------------------------------ spawn-in hub */
@@ -623,22 +635,51 @@ function duelEvents(): DuelEvents {
   };
 }
 
-function startDuel(): void {
+/**
+ * Asks for a match in `practiceFormat`. `readyNow` is for the pad press: walking
+ * up to a format and pressing the key is the deliberate choice the READY button
+ * asks for, so it sends the same queue and ready messages in one go.
+ */
+function startDuel(readyNow = false): void {
   hideResult();
   queueReady = false;
   applyReady();
   setLobby('searching');
   setStatus('CONNECTING TO SERVER…');
 
+  const ask = (socket: SocketTransport): void => {
+    socket.queue(callsign(), practiceFormat);
+    if (!readyNow) return;
+    queueReady = true;
+    socket.setReady(true);
+    applyReady();
+  };
+
   // The socket opened at load may still be here waiting for a duel to resume.
   if (transport instanceof SocketTransport) {
-    transport.queue(callsign(), practiceFormat);
+    ask(transport);
     return;
   }
 
   const next = new SocketTransport({ arena, name: callsign(), token: readToken(), events: duelEvents() });
   activate(next);
-  next.queue(callsign(), practiceFormat);
+  ask(next);
+}
+
+/**
+ * Queue for whatever pad the body is on. The format comes from the pad, not the
+ * format row, so the two never disagree about what was asked for.
+ */
+function queueAtStation(): void {
+  if (!(transport instanceof SocketTransport) || !transport.inWarmup) return;
+  // Already in line: the pad press must not restart the search under the player.
+  if (lobbyState === 'searching') return;
+  const local = transport.getPlayer(transport.localId);
+  const station = local ? stationAt(local.pos) : null;
+  if (!station) return;
+  setFormat(station.format);
+  audio.ensure();
+  startDuel(true);
 }
 
 // --- peer-to-peer duel ---------------------------------------------------
@@ -999,6 +1040,19 @@ function frame(nowMs: number): void {
   const inMatch = local !== null && !(active?.inWarmup ?? false);
   const inHub = !inMatch;
   const body = local ?? HUB_IDLE;
+
+  // The pads only exist in the lobby world, and only a body the server is
+  // stepping can stand on one.
+  const station = local && (active?.inWarmup ?? false) ? stationAt(local.pos) : null;
+  const searching = lobbyState === 'searching';
+  stations.setVisible(inHub);
+  stations.sync(station?.format ?? null, searching, nowMs / 1000);
+  show(stationPrompt, station !== null && input.isLocked);
+  if (station && stationLabel) {
+    stationLabel.textContent = searching
+      ? `SEARCHING · ${station.format.toUpperCase()}`
+      : `QUEUE ${station.format.toUpperCase()}`;
+  }
 
   if (inMatch) syncViews(states, dt);
   else syncHubBodies(states, active?.localId ?? '', dt);

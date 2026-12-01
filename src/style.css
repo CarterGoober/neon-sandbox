@@ -618,6 +618,47 @@ body.in-hub #hud {
   opacity: 0;
 }
 
+/*
+ * Queue-pad prompt. It sits outside #hud on purpose: the HUD fades out in the
+ * hub, and this is the one thing the hub has to say.
+ */
+#station-prompt {
+  position: fixed;
+  left: 50%;
+  bottom: 17%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transform: translateX(-50%);
+  padding: 8px 16px 8px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(14, 12, 16, 0.72);
+  color: #f4f1e8;
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  pointer-events: none;
+  user-select: none;
+}
+
+#station-prompt.hidden {
+  display: none;
+}
+
+#station-prompt b {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--red);
+  border-radius: 4px;
+  color: var(--red);
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
 /* Wide: the card sits left and your character stands beside it. */
 @media (min-width: 900px) {
   #start-screen {
