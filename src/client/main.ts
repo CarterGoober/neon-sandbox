@@ -5,7 +5,7 @@ import { buildArena } from './render/arena';
 import { CharacterView, paletteForTeam } from './render/character';
 import { Effects } from './render/effects';
 import { Crater, Debris, RocketView, syncDamage } from './render/damage';
-import { BLAST_CELL_CAP } from '../shared/match';
+import { BLAST_CELL_CAP, Match, TICK_RATE } from '../shared/match';
 import { PLAYER_LOADOUT } from '../shared/weapons';
 import { CHIP_CELLS } from '../shared/destruction';
 import { Hud } from './ui/hud';
@@ -83,6 +83,7 @@ const quickMatchButton = document.getElementById('quick-match') as HTMLButtonEle
 const queueCancelButton = document.getElementById('queue-cancel') as HTMLButtonElement | null;
 const queueReadyButton = document.getElementById('queue-ready') as HTMLButtonElement | null;
 const practiceButton = document.getElementById('practice') as HTMLButtonElement | null;
+const walkButton = document.getElementById('walk') as HTMLButtonElement | null;
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('#difficulty button[data-difficulty]'),
 );
@@ -274,8 +275,10 @@ function toggleReady(): void {
 }
 
 const input = new InputController(canvas, (locked) => {
-  if (locked && transport) lobbyState = 'paused';
-  if (!locked && !transport && !showingResult) lobbyState = 'lobby';
+  const inMatch = transport !== null && transport.localId !== '' && transport.getPlayer(transport.localId) !== undefined;
+  if (!locked) stopHubWalk();
+  if (locked && inMatch) lobbyState = 'paused';
+  if (!locked && !inMatch && !showingResult) lobbyState = 'lobby';
   // Pausing must stop the character, not just the local loop: the server would
   // otherwise keep applying the last frame (walking and firing while paused).
   if (!locked) transport?.releaseInput();
@@ -330,7 +333,7 @@ function idlePlayer(id: string, name: string, pos: Vec3, yaw: number): PlayerSta
   return { ...IDLE_PLAYER, id, name, pos: { ...pos }, yaw };
 }
 
-const hubPlayer = idlePlayer('hub', 'YOU', hubPad.pos, hubPad.yaw);
+let hubPlayer: PlayerState = idlePlayer('hub', 'YOU', hubPad.pos, hubPad.yaw);
 const hubView = new CharacterView(view.scene, paletteForTeam(0), arena);
 view.scene.add(hubView.root);
 
@@ -339,33 +342,29 @@ view.scene.add(hubView.root);
  * order they arrived, translucent so the hub still reads as your own spawn.
  * The roster is names and status only, so this is all a ghost can be.
  */
-const GHOST_SPOTS = [
-  { x: 1.15, z: 1.0 },
-  { x: -1.15, z: 1.0 },
-  { x: -2.1, z: 1.0 },
-];
+const GHOST_X = [1.15, -1.15, -2.1];
+const GHOST_Z = 1.0;
 /** The portrait lens is much narrower: the same row would push the outer two out. */
-const PHONE_GHOST_SPOTS = [
-  { x: 1.0, z: 1.0 },
-  { x: -0.6, z: 1.0 },
-  { x: -1.5, z: 1.0 },
-];
+const PHONE_GHOST_X = [1.0, -0.6, -1.5];
 const hubGhosts = new Map<string, { view: CharacterView; state: PlayerState }>();
 
+/** True when the viewport uses the portrait lens, for the hub shot and ghosts. */
+const phoneLens = (): boolean => window.innerWidth < 760;
+
 function standGhosts(): void {
-  const spots = window.innerWidth < 760 ? PHONE_GHOST_SPOTS : GHOST_SPOTS;
+  const xs = phoneLens() ? PHONE_GHOST_X : GHOST_X;
   let index = 0;
   for (const ghost of hubGhosts.values()) {
-    const spot = spots[index++];
-    if (!spot) break;
-    ghost.state.pos.x = hubPad.pos.x + spot.x;
-    ghost.state.pos.z = hubPad.pos.z + spot.z;
+    const x = xs[index++];
+    if (x === undefined) break;
+    ghost.state.pos.x = hubPad.pos.x + x;
+    ghost.state.pos.z = hubPad.pos.z + GHOST_Z;
   }
 }
 
 function syncHubGhosts(players: LobbyPlayer[]): void {
   const self = transport instanceof SocketTransport ? transport.selfId : '';
-  const waiting = players.filter((player) => player.id !== self).slice(0, GHOST_SPOTS.length);
+  const waiting = players.filter((player) => player.id !== self).slice(0, GHOST_X.length);
   const present = new Set(waiting.map((player) => player.id));
 
   for (const [id, ghost] of hubGhosts) {
@@ -394,13 +393,57 @@ function syncHubGhosts(players: LobbyPlayer[]): void {
  */
 function placeHubCamera(): void {
   const { pos } = hubPad;
-  if (window.innerWidth < 760) {
+  if (phoneLens()) {
     view.camera.position.set(pos.x, 1.5, pos.z - 4.9);
     view.camera.lookAt(pos.x, 2.9, pos.z);
     return;
   }
   view.camera.position.set(pos.x - 1.4, 1.78, pos.z - 3.6);
   view.camera.lookAt(pos.x + 1.6, 1.02, pos.z - 0.2);
+}
+
+/**
+ * The hub body is a real, local simulation: one player, so no round can end and
+ * nothing can be shot away. It exists only while you are walking the hub and is
+ * thrown away on the way out, so the panel always reopens on the pad.
+ */
+let hubMatch: Match | null = null;
+let hubAccum = 0;
+
+function startHubWalk(): void {
+  if (hubMatch) return;
+  hubMatch = new Match(arena, 0x4c0);
+  const body = hubMatch.addPlayer({ id: 'hub', name: 'YOU', team: 0 });
+  // The hub is one known pad, not a random spawn.
+  body.pos = { ...hubPad.pos };
+  body.yaw = hubPad.yaw;
+  hubPlayer = body;
+  hubAccum = 0;
+  input.yaw = hubPad.yaw;
+  input.pitch = 0;
+  input.requestLock();
+}
+
+function stopHubWalk(): void {
+  if (!hubMatch) return;
+  hubMatch = null;
+  hubPlayer = idlePlayer('hub', 'YOU', hubPad.pos, hubPad.yaw);
+}
+
+function stepHubWalk(dt: number): void {
+  if (!hubMatch) return;
+  const step = 1 / TICK_RATE;
+  hubAccum = Math.min(hubAccum + dt, 0.25);
+  let ticks = 0;
+  while (hubAccum >= step && ticks < 6) {
+    hubAccum -= step;
+    // Trigger, reload and slots are masked: the lobby map is not a target.
+    hubMatch.setInput('hub', { ...input.sample(), fire: false, reload: false, slot: null });
+    hubMatch.tick(step);
+    // Nothing in the hub listens to events, and they must not pile up either.
+    hubMatch.drainEvents();
+    ticks++;
+  }
 }
 
 const characterViews = new Map<string, CharacterView>();
@@ -471,6 +514,7 @@ function clearViews(): void {
 function activate(next: Transport): void {
   transport?.dispose();
   transport = next;
+  stopHubWalk();
   clearViews();
   // A new match starts on an intact map: only the round-to-round damage stands.
   arena.destruction.clear();
@@ -827,6 +871,12 @@ function openLobby(): void {
   setNet(token ? 'RESTORING SESSION…' : 'CONNECTING…');
 }
 
+walkButton?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  audio.ensure();
+  startHubWalk();
+});
+
 document.getElementById('play-button')?.addEventListener('click', (event) => {
   event.stopPropagation();
   seedAim();
@@ -994,15 +1044,21 @@ function frame(nowMs: number): void {
   // nothing to report: your character waits on its pad until a match starts,
   // and everyone else in the lobby waits behind you as a ghost.
   const inHub = local === null;
+  if (!inHub) stopHubWalk();
+  const walking = inHub && hubMatch !== null && input.isLocked;
+  if (walking) stepHubWalk(dt);
   if (inHub) {
     hubView.update(hubPlayer, dt);
     for (const ghost of hubGhosts.values()) ghost.view.update(ghost.state, dt);
-    placeHubCamera();
+    // Walking is first person on the same aim rig a match uses; otherwise the
+    // fixed hub shot holds while the panel is up.
+    if (walking) placeCamera(hubPlayer);
+    else placeHubCamera();
   }
+  hubView.root.visible = inHub && !walking;
   for (const ghost of hubGhosts.values()) ghost.view.root.visible = inHub;
   if (inHub !== lastInHub) {
     lastInHub = inHub;
-    hubView.root.visible = inHub;
     document.body.classList.toggle('in-hub', inHub);
     // Leaving a match can park the lens at a sprint FOV; the hub is one shot.
     if (inHub) {
