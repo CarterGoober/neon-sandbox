@@ -17,6 +17,7 @@ import {
 } from '../src/shared/protocol';
 import type { InputFrame } from '../src/shared/types';
 import { Room, type RoomPeer } from './room';
+import { Warmup } from './warmup';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -172,6 +173,11 @@ export function startServer(
   const byPlayer = new Map<string, Session>();
   const queue: Session[] = [];
   const rooms = new Map<string, Room>();
+  /** The shared lobby world everyone outside a duel walks around in. */
+  const warmup = new Warmup(
+    createSandboxArena(),
+    Number.parseInt(randomBytes(3).toString('hex'), 16),
+  );
   /** Live sockets per address, so one client cannot open unbounded sessions. */
   const connectionsByIp = new Map<string, number>();
   let closing = false;
@@ -273,6 +279,9 @@ export function startServer(
       if (session.ws === null) {
         byToken.delete(session.token);
         byPlayer.delete(session.playerId);
+      } else {
+        // Back in the lobby, back in the shared world.
+        warmup.add(session);
       }
     }
     rooms.delete(room.id);
@@ -293,6 +302,8 @@ export function startServer(
     // two a side in 2v2.
     const perTeam = sessions.length / 2;
     sessions.forEach((session, index) => {
+      // The duel owns them now; the lobby world must let go of their body.
+      warmup.remove(session.playerId);
       session.room = room;
       session.queued = false;
       room.join(session, index < perTeam ? 0 : 1);
@@ -508,6 +519,7 @@ export function startServer(
             resumed: session.room !== null,
           });
           if (session.room) session.room.connect(session);
+          else warmup.add(session);
           // The roster may be byte-identical to the last broadcast (same session,
           // same name), so the deduplicated broadcast stays quiet - but this
           // socket is new and has never seen one.
@@ -524,6 +536,7 @@ export function startServer(
           id: session.playerId,
           resumed: false,
         });
+        warmup.add(session);
         if (!broadcastLobby()) sendRoster(session);
         return;
       }
@@ -561,9 +574,10 @@ export function startServer(
           broadcastLobby();
           break;
         case 'input': {
-          if (!session.room) return;
           const frame = sanitizeInput(message.frame);
-          if (frame) session.room.acceptInput(session.playerId, frame);
+          if (!frame) break;
+          if (session.room) session.room.acceptInput(session.playerId, frame);
+          else warmup.acceptInput(session.playerId, frame);
           break;
         }
         default:
@@ -588,6 +602,7 @@ export function startServer(
         byToken.delete(session.token);
         byPlayer.delete(session.playerId);
       }
+      warmup.remove(session.playerId);
       broadcastLobby();
     });
 
@@ -612,6 +627,7 @@ export function startServer(
 
   const roomClock = setInterval(() => {
     for (const room of rooms.values()) room.tick(1 / 60);
+    warmup.tick(1 / 60);
   }, 1000 / 60);
   roomClock.unref();
 

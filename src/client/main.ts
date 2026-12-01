@@ -5,7 +5,7 @@ import { buildArena } from './render/arena';
 import { CharacterView, paletteForTeam } from './render/character';
 import { Effects } from './render/effects';
 import { Crater, Debris, RocketView, syncDamage } from './render/damage';
-import { BLAST_CELL_CAP, Match, TICK_RATE } from '../shared/match';
+import { BLAST_CELL_CAP } from '../shared/match';
 import { PLAYER_LOADOUT } from '../shared/weapons';
 import { CHIP_CELLS } from '../shared/destruction';
 import { Hud } from './ui/hud';
@@ -187,7 +187,6 @@ function setNet(text: string): void {
  * and status cross the wire, so this is the whole picture.
  */
 function renderLobby(players: LobbyPlayer[]): void {
-  syncHubGhosts(players);
   if (!lobbyRoster || !lobbyCount || !lobbyNames) return;
   const searching = players.filter((player) => player.status === 'searching').length;
   lobbyCount.textContent = `${players.length} ONLINE · ${searching} SEARCHING`;
@@ -209,6 +208,9 @@ function renderLobby(players: LobbyPlayer[]): void {
     }),
   );
   show(lobbyRoster, players.length > 0);
+  // The warmup lands before the first roster, so this is also when the walk
+  // button can appear.
+  applyScreen();
 }
 
 function readToken(): string | null {
@@ -235,6 +237,9 @@ function applyScreen(): void {
   show(queueCancelButton, lobbyState === 'searching');
   show(playButton, lobbyState === 'ready' || lobbyState === 'paused');
   if (playButton) playButton.textContent = lobbyState === 'paused' ? 'RESUME' : 'DROP IN';
+  // Walking needs a shared body to drive; without one the button would be a
+  // no-op, so it is only offered while the lobby world exists.
+  show(walkButton, transport?.inWarmup === true);
 
   if (!panelTag) return;
   if (input.isLocked) {
@@ -275,8 +280,12 @@ function toggleReady(): void {
 }
 
 const input = new InputController(canvas, (locked) => {
-  const inMatch = transport !== null && transport.localId !== '' && transport.getPlayer(transport.localId) !== undefined;
-  if (!locked) stopHubWalk();
+  // A warmup body is not a duel: locking the pointer in the lobby must not put
+  // the panel into its paused state.
+  const inMatch =
+    transport !== null &&
+    !transport.inWarmup &&
+    transport.getPlayer(transport.localId) !== undefined;
   if (locked && inMatch) lobbyState = 'paused';
   if (!locked && !inMatch && !showingResult) lobbyState = 'lobby';
   // Pausing must stop the character, not just the local loop: the server would
@@ -333,57 +342,38 @@ function idlePlayer(id: string, name: string, pos: Vec3, yaw: number): PlayerSta
   return { ...IDLE_PLAYER, id, name, pos: { ...pos }, yaw };
 }
 
-let hubPlayer: PlayerState = idlePlayer('hub', 'YOU', hubPad.pos, hubPad.yaw);
 const hubView = new CharacterView(view.scene, paletteForTeam(0), arena);
 view.scene.add(hubView.root);
+/** Stand-in body while the shared warmup has not answered yet. */
+const HUB_IDLE = idlePlayer('hub', 'YOU', hubPad.pos, hubPad.yaw);
 
 /**
- * Other people waiting are ghosts: up to three stand beside your pad in the
- * order they arrived, translucent so the hub still reads as your own spawn.
- * The roster is names and status only, so this is all a ghost can be.
+ * Everyone else in the lobby is in the same shared warmup world, so their
+ * bodies come from its snapshots. Three are drawn, translucent and unarmed, so
+ * the hub still reads as your own spawn.
  */
-const GHOST_X = [1.15, -1.15, -2.1];
-const GHOST_Z = 1.0;
-/** The portrait lens is much narrower: the same row would push the outer two out. */
-const PHONE_GHOST_X = [1.0, -0.6, -1.5];
-const hubGhosts = new Map<string, { view: CharacterView; state: PlayerState }>();
+const GHOST_LIMIT = 3;
+const hubBodies = new Map<string, CharacterView>();
 
-/** True when the viewport uses the portrait lens, for the hub shot and ghosts. */
-const phoneLens = (): boolean => window.innerWidth < 760;
-
-function standGhosts(): void {
-  const xs = phoneLens() ? PHONE_GHOST_X : GHOST_X;
-  let index = 0;
-  for (const ghost of hubGhosts.values()) {
-    const x = xs[index++];
-    if (x === undefined) break;
-    ghost.state.pos.x = hubPad.pos.x + x;
-    ghost.state.pos.z = hubPad.pos.z + GHOST_Z;
+function syncHubBodies(states: PlayerState[], selfId: string, dt: number): void {
+  const kept = new Set<string>();
+  for (const state of states) {
+    if (state.id === selfId || kept.size >= GHOST_LIMIT) continue;
+    kept.add(state.id);
+    let body = hubBodies.get(state.id);
+    if (!body) {
+      body = new CharacterView(view.scene, paletteForTeam(1), arena, true);
+      view.scene.add(body.root);
+      hubBodies.set(state.id, body);
+    }
+    body.update(state, dt);
   }
-}
-
-function syncHubGhosts(players: LobbyPlayer[]): void {
-  const self = transport instanceof SocketTransport ? transport.selfId : '';
-  const waiting = players.filter((player) => player.id !== self).slice(0, GHOST_X.length);
-  const present = new Set(waiting.map((player) => player.id));
-
-  for (const [id, ghost] of hubGhosts) {
-    if (present.has(id)) continue;
-    view.scene.remove(ghost.view.root);
-    ghost.view.dispose();
-    hubGhosts.delete(id);
+  for (const [id, body] of hubBodies) {
+    if (kept.has(id)) continue;
+    view.scene.remove(body.root);
+    body.dispose();
+    hubBodies.delete(id);
   }
-
-  for (const player of waiting) {
-    if (hubGhosts.has(player.id)) continue;
-    const ghost = new CharacterView(view.scene, paletteForTeam(1), arena, true);
-    view.scene.add(ghost.root);
-    hubGhosts.set(player.id, {
-      view: ghost,
-      state: idlePlayer(player.id, player.name, hubPad.pos, 0),
-    });
-  }
-  standGhosts();
 }
 
 /**
@@ -391,9 +381,8 @@ function syncHubGhosts(players: LobbyPlayer[]): void {
  * shoulder so it stands beside the card, not behind it; portrait docks the card
  * to the top and looks up to leave the bottom of the frame to the character.
  */
-function placeHubCamera(): void {
-  const { pos } = hubPad;
-  if (phoneLens()) {
+function placeHubCamera(pos: Vec3): void {
+  if (window.innerWidth < 760) {
     view.camera.position.set(pos.x, 1.5, pos.z - 4.9);
     view.camera.lookAt(pos.x, 2.9, pos.z);
     return;
@@ -403,47 +392,17 @@ function placeHubCamera(): void {
 }
 
 /**
- * The hub body is a real, local simulation: one player, so no round can end and
- * nothing can be shot away. It exists only while you are walking the hub and is
- * thrown away on the way out, so the panel always reopens on the pad.
+ * Walking is pointer lock on the shared lobby body. The server steps it, so
+ * there is nothing to start or throw away here - letting go of the mouse sends
+ * one neutral frame and the body stops where it stands.
  */
-let hubMatch: Match | null = null;
-let hubAccum = 0;
-
 function startHubWalk(): void {
-  if (hubMatch) return;
-  hubMatch = new Match(arena, 0x4c0);
-  const body = hubMatch.addPlayer({ id: 'hub', name: 'YOU', team: 0 });
-  // The hub is one known pad, not a random spawn.
-  body.pos = { ...hubPad.pos };
-  body.yaw = hubPad.yaw;
-  hubPlayer = body;
-  hubAccum = 0;
-  input.yaw = hubPad.yaw;
-  input.pitch = 0;
+  const body = transport?.inWarmup ? transport.getPlayer(transport.localId) : undefined;
+  if (!body) return;
+  input.yaw = body.yaw;
+  input.pitch = body.pitch;
+  audio.ensure();
   input.requestLock();
-}
-
-function stopHubWalk(): void {
-  if (!hubMatch) return;
-  hubMatch = null;
-  hubPlayer = idlePlayer('hub', 'YOU', hubPad.pos, hubPad.yaw);
-}
-
-function stepHubWalk(dt: number): void {
-  if (!hubMatch) return;
-  const step = 1 / TICK_RATE;
-  hubAccum = Math.min(hubAccum + dt, 0.25);
-  let ticks = 0;
-  while (hubAccum >= step && ticks < 6) {
-    hubAccum -= step;
-    // Trigger, reload and slots are masked: the lobby map is not a target.
-    hubMatch.setInput('hub', { ...input.sample(), fire: false, reload: false, slot: null });
-    hubMatch.tick(step);
-    // Nothing in the hub listens to events, and they must not pile up either.
-    hubMatch.drainEvents();
-    ticks++;
-  }
 }
 
 const characterViews = new Map<string, CharacterView>();
@@ -514,7 +473,6 @@ function clearViews(): void {
 function activate(next: Transport): void {
   transport?.dispose();
   transport = next;
-  stopHubWalk();
   clearViews();
   // A new match starts on an intact map: only the round-to-round damage stands.
   arena.destruction.clear();
@@ -873,7 +831,6 @@ function openLobby(): void {
 
 walkButton?.addEventListener('click', (event) => {
   event.stopPropagation();
-  audio.ensure();
   startHubWalk();
 });
 
@@ -1037,26 +994,25 @@ function frame(nowMs: number): void {
 
   const states = active ? active.renderStates(0.07) : [];
   const local = active ? (states.find((p) => p.id === active.localId) ?? null) : null;
+  // The lobby's warmup gives us a body too, so "in the hub" is about the match,
+  // not about having a player: the panel is up while no duel owns us.
+  const inMatch = local !== null && !(active?.inWarmup ?? false);
+  const inHub = !inMatch;
+  const body = local ?? HUB_IDLE;
 
-  syncViews(states, dt);
+  if (inMatch) syncViews(states, dt);
+  else syncHubBodies(states, active?.localId ?? '', dt);
 
-  // With no player to follow the lens holds on the hub, and the duel HUD has
-  // nothing to report: your character waits on its pad until a match starts,
-  // and everyone else in the lobby waits behind you as a ghost.
-  const inHub = local === null;
-  if (!inHub) stopHubWalk();
-  const walking = inHub && hubMatch !== null && input.isLocked;
-  if (walking) stepHubWalk(dt);
+  const walking = inHub && local !== null && input.isLocked;
   if (inHub) {
-    hubView.update(hubPlayer, dt);
-    for (const ghost of hubGhosts.values()) ghost.view.update(ghost.state, dt);
+    hubView.update(body, dt);
     // Walking is first person on the same aim rig a match uses; otherwise the
-    // fixed hub shot holds while the panel is up.
-    if (walking) placeCamera(hubPlayer);
-    else placeHubCamera();
+    // hub shot holds over the body while the panel is up.
+    if (walking) placeCamera(body);
+    else placeHubCamera(body.pos);
   }
   hubView.root.visible = inHub && !walking;
-  for (const ghost of hubGhosts.values()) ghost.view.root.visible = inHub;
+  for (const ghost of hubBodies.values()) ghost.root.visible = inHub;
   if (inHub !== lastInHub) {
     lastInHub = inHub;
     document.body.classList.toggle('in-hub', inHub);
@@ -1065,15 +1021,18 @@ function frame(nowMs: number): void {
       fov = BASE_FOV;
       view.camera.fov = fov;
       view.camera.updateProjectionMatrix();
+      // The duel's bodies are not the lobby's: drop them or they stand in the
+      // hub for ever, since the hub syncs its own set.
+      clearViews();
     }
   }
 
-  if (active) {
+  if (active && inMatch) {
     const latest = active.latest();
     hud.setRound(latest.round, latest.roundWins, latest.phase, latest.phaseEndsAt - latest.time);
   }
 
-  if (active && local) {
+  if (active && local && inMatch) {
     let status: string | null = null;
     let cinematic = false;
 
@@ -1191,7 +1150,6 @@ window.addEventListener('resize', () => {
   view.camera.aspect = window.innerWidth / window.innerHeight;
   view.camera.updateProjectionMatrix();
   view.renderer.setSize(window.innerWidth, window.innerHeight, false);
-  standGhosts();
 });
 
 openLobby();

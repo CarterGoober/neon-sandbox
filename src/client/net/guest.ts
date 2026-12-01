@@ -30,6 +30,7 @@ const MAX_SMOOTH_ERROR = 2.5;
 export class GuestTransport implements Transport {
   readonly mode = 'duel' as const;
   readonly localId = 'guest';
+  readonly inWarmup = false;
 
   private readonly arena: Arena;
   private readonly link: Link;

@@ -5,7 +5,7 @@ import type { InputFrame, SimEvent, Snapshot } from './types';
  * simulation itself lives in src/shared and is imported by both sides, so this
  * file only carries what crosses the socket: intent in, state and events out.
  */
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 /** Simulation is fixed at 30 Hz; renders run as fast as the display allows. */
 export const TICK_HZ = 30;
@@ -64,8 +64,12 @@ export type ServerMessage =
     }
   | { t: 'queue'; waitedMs: number }
   | { t: 'lobby'; players: LobbyPlayer[] }
+  /** The shared lobby world owns you (until a duel does). */
+  | { t: 'warmup'; playerId: string }
   | { t: 'match'; info: MatchInfo }
   | { t: 'snapshot'; snapshot: Snapshot; ack: number; events: SimEvent[] }
+  /** Same shape as a snapshot, but from the lobby: no damage, no events. */
+  | { t: 'warmupSnapshot'; snapshot: Snapshot; ack: number }
   | { t: 'opponent'; state: 'left' | 'back'; name: string }
   | {
       t: 'over';

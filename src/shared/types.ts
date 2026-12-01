@@ -11,8 +11,11 @@ export interface Aabb {
 
 export type HitZone = 'head' | 'torso' | 'legs';
 
-/** A match is best-of-three rounds; a round is one life per player. */
-export type RoundPhase = 'live' | 'intermission' | 'over';
+/**
+ * A match is best-of-three rounds; a round is one life per player.
+ * `warmup` is the shared lobby: movement and pose, no damage and no round.
+ */
+export type RoundPhase = 'warmup' | 'live' | 'intermission' | 'over';
 
 export type SlotKind = 'gun' | 'melee' | 'heal';
 

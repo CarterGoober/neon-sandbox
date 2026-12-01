@@ -10,6 +10,8 @@ export type Mode = 'practice' | 'duel';
 export interface Transport {
   readonly localId: string;
   readonly mode: Mode;
+  /** True while the shared lobby warmup owns the local player, not a duel. */
+  readonly inWarmup: boolean;
   /** Simulation clock the HUD uses for reload / respawn / cooldown bars. */
   readonly simTime: number;
   latest(): Snapshot;

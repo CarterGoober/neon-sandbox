@@ -25,6 +25,7 @@ export interface LocalTransportOptions {
 export class LocalTransport implements Transport {
   readonly localId: string;
   readonly mode = 'practice' as const;
+  readonly inWarmup = false;
 
   private readonly match: Match;
   private readonly onOver?: (result: { winner: number; rounds: [number, number] }) => void;

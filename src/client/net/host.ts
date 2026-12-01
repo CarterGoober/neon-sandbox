@@ -29,6 +29,7 @@ const SEND_HZ = 15;
 export class HostTransport implements Transport {
   readonly mode = 'duel' as const;
   readonly localId = 'host';
+  readonly inWarmup = false;
 
   private readonly match: Match;
   private readonly link: Link;

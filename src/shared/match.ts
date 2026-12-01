@@ -89,6 +89,15 @@ export class Match {
 
   private readonly intermissionSeconds: number;
 
+  /**
+   * Turn the match into the shared lobby world: players move and pose, nothing
+   * is damaged and no round can end. Called once, before anyone joins.
+   */
+  beginWarmup(): void {
+    this.phase = 'warmup';
+    this.phaseEndsAt = 0;
+  }
+
   private inputs = new Map<string, InputFrame>();
   /** Sim time of the last frame each player actually sent. */
   private inputAt = new Map<string, number>();
@@ -186,6 +195,9 @@ export class Match {
     if (this.phase === 'over') return;
 
     this.stepProjectiles(dt);
+    // Warmup is a lobby, not a round: weapons stay cold, so nothing is carved
+    // and nobody is hurt, and the round rules are not consulted at all.
+    const warmup = this.phase === 'warmup';
 
     for (const p of this.players) {
       if (!p.alive) continue;
@@ -196,11 +208,11 @@ export class Match {
       if (move.jumped) this.events.push({ type: 'jump', playerId: p.id });
       if (move.slideStarted) this.events.push({ type: 'slide', playerId: p.id });
 
-      this.updateWeapon(p, input);
+      if (!warmup) this.updateWeapon(p, input);
       this.regenerate(p, dt);
     }
 
-    this.checkRoundEnd();
+    if (!warmup) this.checkRoundEnd();
   }
 
   /**

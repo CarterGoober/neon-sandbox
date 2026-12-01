@@ -57,6 +57,8 @@ const MAX_SMOOTH_ERROR = 2.5;
 export class SocketTransport implements Transport {
   readonly mode = 'duel' as const;
   localId = '';
+  /** True while the server's lobby warmup owns us: a body, not a duel. */
+  inWarmup = false;
   /** Roster id from the welcome, known before a match gives us a player id. */
   selfId = '';
   /**
@@ -304,6 +306,12 @@ export class SocketTransport implements Transport {
     socket.addEventListener('close', () => {
       if (this.ws !== socket) return;
       this.ws = null;
+      // Nobody is stepping the lobby body any more; stop predicting it.
+      if (this.inWarmup) {
+        this.inWarmup = false;
+        this.localId = '';
+        this.resetSession();
+      }
       if (this.disposed) return;
       if (!this.wanted) {
         // Idle in the lobby: nobody is waiting on this socket, so do not
@@ -359,18 +367,23 @@ export class SocketTransport implements Transport {
       case 'lobby':
         this.events.onLobby?.(message.players);
         return;
+      case 'warmup':
+        // The lobby world owns us: predict from its snapshots and send input
+        // frames, exactly as in a duel, until a match message takes over.
+        this.inWarmup = true;
+        this.localId = message.playerId;
+        this.lastSeq = 0;
+        this.resetSession();
+        return;
       case 'match':
+        this.inWarmup = false;
         this.localId = message.info.playerId;
         this.wantQueue = false;
-        this.predicted = null;
-        this.snapshots = [];
-        this.pending = [];
-        this.pendingEvents = [];
-        this.correction = v3();
-        this.ack = 0;
+        this.resetSession();
         this.events.onMatch?.(message.info);
         return;
       case 'snapshot':
+      case 'warmupSnapshot':
         this.ingest(message);
         return;
       case 'opponent':
@@ -391,13 +404,23 @@ export class SocketTransport implements Transport {
     }
   }
 
-  private ingest(message: Extract<ServerMessage, { t: 'snapshot' }>): void {
+  /** A new world owns the local player: drop everything the last one taught us. */
+  private resetSession(): void {
+    this.predicted = null;
+    this.snapshots = [];
+    this.pending = [];
+    this.pendingEvents = [];
+    this.correction = v3();
+    this.ack = 0;
+  }
+
+  private ingest(message: { snapshot: Snapshot; ack: number; events?: SimEvent[] }): void {
     const snapshot = message.snapshot;
     // First snapshot after joining or reconnecting: adopt the battlefield.
     if (snapshot.destroyed) this.arena.destruction.load(snapshot.destroyed);
     this.snapshots.push(snapshot);
     if (this.snapshots.length > 40) this.snapshots.shift();
-    if (message.events.length > 0) this.pendingEvents.push(...message.events);
+    if (message.events && message.events.length > 0) this.pendingEvents.push(...message.events);
     this.ack = Math.max(this.ack, message.ack);
 
     const authoritative = snapshot.players.find((p) => p.id === this.localId);
