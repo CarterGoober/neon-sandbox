@@ -54,7 +54,14 @@ export type ClientMessage =
   | { t: 'input'; frame: InputFrame };
 
 export type ServerMessage =
-  | { t: 'welcome'; version: number; token: string; resumed: boolean }
+  | {
+      t: 'welcome';
+      version: number;
+      token: string;
+      resumed: boolean;
+      /** Your own roster id, so the lobby can tell you apart from everyone else. */
+      id: string;
+    }
   | { t: 'queue'; waitedMs: number }
   | { t: 'lobby'; players: LobbyPlayer[] }
   | { t: 'match'; info: MatchInfo }

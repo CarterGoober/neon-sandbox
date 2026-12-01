@@ -57,6 +57,8 @@ const MAX_SMOOTH_ERROR = 2.5;
 export class SocketTransport implements Transport {
   readonly mode = 'duel' as const;
   localId = '';
+  /** Roster id from the welcome, known before a match gives us a player id. */
+  selfId = '';
   /**
    * Set once the server answers with another protocol version. Its messages are
    * then not safe to interpret, so nothing else is sent - queueing would only
@@ -336,6 +338,7 @@ export class SocketTransport implements Transport {
     switch (message.t) {
       case 'welcome':
         this.token = message.token;
+        this.selfId = message.id;
         this.resuming = false;
         this.events.onWelcome?.(message.token);
         if (message.version !== PROTOCOL_VERSION) {

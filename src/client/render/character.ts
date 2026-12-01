@@ -68,6 +68,8 @@ export class CharacterView {
     private readonly scene: THREE.Scene,
     private readonly palette: TeamPalette,
     private readonly arena?: Arena,
+    /** A lobby ghost: translucent, unarmed and never casting a shadow. */
+    private readonly ghost = false,
   ) {
     const skin = new THREE.MeshStandardMaterial({
       map: bodyTexture(palette.base, palette.dark, palette.light),
@@ -142,10 +144,21 @@ export class CharacterView {
 
     this.root.add(this.body);
 
+    if (ghost) {
+      for (const mat of this.materials) {
+        mat.transparent = true;
+        mat.opacity = 0.34;
+        mat.depthWrite = false;
+      }
+      this.root.traverse((child) => {
+        child.castShadow = false;
+      });
+    }
   }
 
   setWeapon(id: string): void {
-    if (id === this.weaponId) return;
+    // Weapon materials are shared module-wide, so a ghost simply stays unarmed.
+    if (this.ghost || id === this.weaponId) return;
     this.weaponId = id;
     if (this.weapon) {
       this.hand.remove(this.weapon);

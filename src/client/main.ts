@@ -37,7 +37,7 @@ import {
 } from '../shared/protocol';
 import { setBurialCue } from './render/burialSequence';
 import { clamp, rightFromYaw } from '../shared/math';
-import type { PlayerState, SimEvent } from '../shared/types';
+import type { PlayerState, SimEvent, Vec3 } from '../shared/types';
 
 const BASE_FOV = 78;
 const SPRINT_FOV = 3;
@@ -186,6 +186,7 @@ function setNet(text: string): void {
  * and status cross the wire, so this is the whole picture.
  */
 function renderLobby(players: LobbyPlayer[]): void {
+  syncHubGhosts(players);
   if (!lobbyRoster || !lobbyCount || !lobbyNames) return;
   const searching = players.filter((player) => player.status === 'searching').length;
   lobbyCount.textContent = `${players.length} ONLINE · ${searching} SEARCHING`;
@@ -297,19 +298,15 @@ window.addEventListener('keydown', (event) => {
 /**
  * The lobby is a place: your character stands on a spawn pad under a fixed
  * lens, so the start screen sits over the arena instead of a card on a blur.
- * Nothing is simulated here - the same idle a match would show, driven by a
- * still state.
+ * Nothing is simulated here - the same idle a match would show, held still.
  */
 const hubPad = arena.spawns[0];
-const hubPlayer: PlayerState = {
-  id: 'hub',
-  name: 'YOU',
+/** Everything about a standing body except the bits each hub character varies. */
+const IDLE_PLAYER: Omit<PlayerState, 'id' | 'name' | 'pos' | 'yaw'> = {
   team: 0,
   isBot: false,
   styleId: 'standard',
-  pos: { ...hubPad.pos },
   vel: { x: 0, y: 0, z: 0 },
-  yaw: hubPad.yaw,
   pitch: 0,
   onGround: true,
   sliding: false,
@@ -328,8 +325,58 @@ const hubPlayer: PlayerState = {
   reloadEndsAt: 0,
   nextFireAt: [],
 };
+
+function idlePlayer(id: string, name: string, pos: Vec3, yaw: number): PlayerState {
+  return { ...IDLE_PLAYER, id, name, pos: { ...pos }, yaw };
+}
+
+const hubPlayer = idlePlayer('hub', 'YOU', hubPad.pos, hubPad.yaw);
 const hubView = new CharacterView(view.scene, paletteForTeam(0), arena);
 view.scene.add(hubView.root);
+
+/**
+ * Other people waiting are ghosts: up to three stand behind your pad in the
+ * roster's order, translucent so the hub still reads as your own spawn. The
+ * roster is names and status only, so this is all a ghost can be.
+ */
+const GHOST_SPOTS = [
+  { x: 1.15, z: 1.0 },
+  { x: -1.15, z: 1.0 },
+  { x: -2.1, z: 1.0 },
+];
+const hubGhosts = new Map<string, { view: CharacterView; state: PlayerState }>();
+
+function syncHubGhosts(players: LobbyPlayer[]): void {
+  const self = transport instanceof SocketTransport ? transport.selfId : '';
+  const waiting = players.filter((player) => player.id !== self).slice(0, GHOST_SPOTS.length);
+  const present = new Set(waiting.map((player) => player.id));
+
+  for (const [id, ghost] of hubGhosts) {
+    if (present.has(id)) continue;
+    view.scene.remove(ghost.view.root);
+    ghost.view.dispose();
+    hubGhosts.delete(id);
+  }
+
+  waiting.forEach((player, index) => {
+    const spot = {
+      x: hubPad.pos.x + GHOST_SPOTS[index].x,
+      z: hubPad.pos.z + GHOST_SPOTS[index].z,
+    };
+    const existing = hubGhosts.get(player.id);
+    if (existing) {
+      existing.state.pos.x = spot.x;
+      existing.state.pos.z = spot.z;
+      return;
+    }
+    const ghost = new CharacterView(view.scene, paletteForTeam(1), arena, true);
+    view.scene.add(ghost.root);
+    hubGhosts.set(player.id, {
+      view: ghost,
+      state: idlePlayer(player.id, player.name, { x: spot.x, y: 0, z: spot.z }, 0),
+    });
+  });
+}
 
 /**
  * One fixed three-quarter view. The lens aims past the character's left
@@ -337,11 +384,6 @@ view.scene.add(hubView.root);
  * to the top and looks up to leave the bottom of the frame to the character.
  */
 function placeHubCamera(): void {
-  if (Math.abs(view.camera.fov - BASE_FOV) > 0.01) {
-    fov = BASE_FOV;
-    view.camera.fov = BASE_FOV;
-    view.camera.updateProjectionMatrix();
-  }
   const { pos } = hubPad;
   if (window.innerWidth < 760) {
     view.camera.position.set(pos.x, 1.5, pos.z - 4.9);
@@ -940,16 +982,25 @@ function frame(nowMs: number): void {
   syncViews(states, dt);
 
   // With no player to follow the lens holds on the hub, and the duel HUD has
-  // nothing to report: your character waits on its pad until a match starts.
+  // nothing to report: your character waits on its pad until a match starts,
+  // and everyone else in the lobby waits behind you as a ghost.
   const inHub = local === null;
   if (inHub) {
     hubView.update(hubPlayer, dt);
+    for (const ghost of hubGhosts.values()) ghost.view.update(ghost.state, dt);
     placeHubCamera();
   }
-  hubView.root.visible = inHub;
+  for (const ghost of hubGhosts.values()) ghost.view.root.visible = inHub;
   if (inHub !== lastInHub) {
     lastInHub = inHub;
+    hubView.root.visible = inHub;
     document.body.classList.toggle('in-hub', inHub);
+    // Leaving a match can park the lens at a sprint FOV; the hub is one shot.
+    if (inHub) {
+      fov = BASE_FOV;
+      view.camera.fov = fov;
+      view.camera.updateProjectionMatrix();
+    }
   }
 
   if (active) {

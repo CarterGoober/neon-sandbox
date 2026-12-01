@@ -503,6 +503,7 @@ export function startServer(
             t: 'welcome',
             version: PROTOCOL_VERSION,
             token: session.token,
+            id: session.playerId,
             // Unless the duel is still live there is nothing to resume.
             resumed: session.room !== null,
           });
@@ -520,6 +521,7 @@ export function startServer(
           t: 'welcome',
           version: PROTOCOL_VERSION,
           token: session.token,
+          id: session.playerId,
           resumed: false,
         });
         if (!broadcastLobby()) sendRoster(session);
