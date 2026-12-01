@@ -71,6 +71,8 @@ interface TestClient {
   opponent: 'left' | 'back' | null;
   errors: string[];
   seq: number;
+  /** Dead cells as sent with a resume snapshot, if one has arrived. */
+  destroyed: number[] | null;
 }
 
 function connect(port: number, name: string, token?: string, ip?: string): Promise<TestClient> {
@@ -90,6 +92,7 @@ function connect(port: number, name: string, token?: string, ip?: string): Promi
       opponent: null,
       errors: [],
       seq: 0,
+      destroyed: null,
     };
     let welcomed = false;
 
@@ -120,6 +123,7 @@ function connect(port: number, name: string, token?: string, ip?: string): Promi
           break;
         case 'snapshot':
           client.snapshot = message.snapshot;
+          if (message.snapshot.destroyed) client.destroyed = message.snapshot.destroyed;
           client.events.push(...message.events);
           if (client.events.length > 600) client.events.splice(0, 300);
           break;
@@ -320,6 +324,40 @@ try {
     `tick ${tickBefore} -> ${alpha.snapshot?.tick ?? 0}`,
   );
 
+  // --- A rocket's crater is replicated to both players ---
+  {
+    alpha.events.length = 0;
+    bravo.events.length = 0;
+    // Aim at the floor so the blast always lands, wherever the spawns put them.
+    for (let i = 0; i < 6; i++) {
+      send(alpha, { t: 'input', frame: localFrame({ seq: ++alpha.seq, slot: 1, pitch: -0.75 }) });
+      await wait(1000 / TICK_HZ);
+    }
+    for (let i = 0; i < 4; i++) {
+      send(alpha, {
+        t: 'input',
+        frame: localFrame({ seq: ++alpha.seq, slot: 1, pitch: -0.75, fire: true }),
+      });
+      await wait(1000 / TICK_HZ);
+    }
+    send(alpha, { t: 'input', frame: localFrame({ seq: ++alpha.seq, pitch: -0.75 }) });
+
+    const blasted = await until(
+      () =>
+        alpha.events.some((event) => event.type === 'explosion') &&
+        bravo.events.some((event) => event.type === 'explosion'),
+      6000,
+    );
+    const seen = bravo.events.find((event) => event.type === 'explosion');
+    check(
+      'a rocket blast reaches both players as an event',
+      blasted && seen?.type === 'explosion' && seen.cells > 0,
+      seen?.type === 'explosion'
+        ? `${seen.cells} cells carved, radius ${seen.radius}`
+        : 'no explosion reached the opponent',
+    );
+  }
+
   // --- Damage actually crosses the wire, computed by the server ---
   {
     alpha.events.length = 0;
@@ -403,6 +441,11 @@ try {
   check('the returning opponent is announced', back, `alpha saw "${alpha.opponent}"`);
 
   await until(() => bravo2.snapshot !== null, 2000);
+  check(
+    'a reconnecting client is sent the battlefield it missed',
+    (bravo2.destroyed?.length ?? 0) > 0,
+    `${bravo2.destroyed?.length ?? 0} dead cells on the resume snapshot`,
+  );
   check(
     'the match keeps its score through a reconnect',
     (bravo2.snapshot?.score.join('-') ?? '') === settledScore,

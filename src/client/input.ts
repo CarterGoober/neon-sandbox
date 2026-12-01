@@ -172,11 +172,13 @@ export class InputController {
 
   private handleMouseMove = (event: MouseEvent): void => {
     if (!this.locked || performance.now() < this.ignoreMovesUntil) return;
-    // A single event carrying more than a screenful is the browser moving the
-    // pointer, not a flick.
-    const dx = clamp(event.movementX, -250, 250);
-    const dy = clamp(event.movementY, -250, 250);
-    this.yaw -= dx * SENSITIVITY;
-    this.pitch = clamp(this.pitch - dy * SENSITIVITY, -1.3, 1.3);
+    // Capturing the pointer warps it to the middle of the screen and reports
+    // that jump as one huge movement event - often on the click that follows,
+    // not on the lock itself, which is why a time window alone misses it. A real
+    // mouse cannot cover this far between two events (a fast flick is tens of
+    // pixels a frame), so a warp-sized delta is dropped. Aiming is unaffected.
+    if (Math.abs(event.movementX) > 200 || Math.abs(event.movementY) > 200) return;
+    this.yaw -= event.movementX * SENSITIVITY;
+    this.pitch = clamp(this.pitch - event.movementY * SENSITIVITY, -1.3, 1.3);
   };
 }

@@ -420,13 +420,15 @@ PASS  death and spectate shots keep a readable standoff
                                                 2.47 m closest lens-to-subject over 10680 shots
 ```
 
-`npm run net-smoke` — 34/34 checks pass against the real server. Eighteen cover
+`npm run net-smoke` — 36/36 checks pass against the real server. Twenty cover
 the duel with two genuine WebSocket clients: pairing, opposite teams, snapshots,
 authoritative movement, forged damage ignored, nonsense input clamped, malformed
-messages survived, server-computed hits, disconnect announced, reconnect resumed
-with the same player and score, room still ticking, client sequences rebased above
-the server ack, one round not ending the duel, two round wins ending it with the
-round score, and an expired grace forfeiting to the player who stayed. Sixteen cover the public-facing surface:
+messages survived, a rocket blast arriving at both clients as an event, a
+reconnecting client being handed the craters it missed, server-computed hits,
+disconnect announced, reconnect resumed with the same player and score, room
+still ticking, client sequences rebased above the server ack, one round not
+ending the duel, two round wins ending it with the round score, and an expired
+grace forfeiting to the player who stayed. Sixteen cover the public-facing surface:
 `/health` JSON, its `no-store` header and live connection count; the SPA fallback
 and asset content types; five path-traversal attempts that never escape `dist/`;
 per-address connection and queue caps that reject a surplus socket with `1008`
