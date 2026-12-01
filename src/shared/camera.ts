@@ -21,6 +21,14 @@ export const MIN_STANDOFF = 2.2;
 export const BURIAL_PUSH_IN = 0.86;
 /** How far along the fallen body the burial shot looks, measured from the feet. */
 const BODY_CENTRE = 0.85;
+/**
+ * The grave is dug to the corpse's local +X (see burialSequence.ts), so the
+ * burial camera has to stand on the -X side: from anywhere else the hole ends
+ * up under the lens and the shovel works behind the camera.
+ */
+const GRAVE_SIDE = -Math.PI / 2;
+/** Nudge the look point toward the grave so body and hole share the frame. */
+const GRAVE_FOCUS = 0.15;
 
 export interface CameraShot {
   pos: Vec3;
@@ -55,9 +63,13 @@ export function clearBoom(
   wanted: Vec3,
   clearance = CAMERA_CLEARANCE,
 ): { pos: Vec3; reach: number } {
+  // Distance-based steps: a fixed sample count let a thin obstacle slip between
+  // two samples, which the push-in then re-sampled at a finer spacing and hit.
+  const length = Math.hypot(wanted.x - focus.x, wanted.y - focus.y, wanted.z - focus.z);
+  const steps = Math.max(1, Math.ceil(length / 0.1));
   let reach = 0;
-  for (let i = 1; i <= 20; i++) {
-    const t = i / 20;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
     const p: Vec3 = {
       x: focus.x + (wanted.x - focus.x) * t,
       y: focus.y + (wanted.y - focus.y) * t,
@@ -142,6 +154,7 @@ function burialAngle(
   clearance: number,
 ): number {
   const base = body.yaw + 0.4;
+  const preferred = body.yaw + GRAVE_SIDE;
   let angle = base;
   let best = -Infinity;
   for (let i = 0; i < 10; i++) {
@@ -160,6 +173,9 @@ function burialAngle(
       const dz = p.pos.z - (focus.z + vz * hold);
       score += Math.min(Math.hypot(dx, dz), 2.5);
     }
+    // Stay near the framing side unless something is really in the way.
+    const off = Math.abs(((probe - preferred + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+    score -= off * 1.7;
     // Score the side against the boom actually used, not a different height.
     const cleared = clearBoom(arena, focus, { x: cx, y: focus.y + lift, z: cz }, clearance);
     if (cleared.reach < 0.85) score -= 5;
@@ -196,11 +212,26 @@ export function burialShot(
   if (cameraBlocked(arena, focus, clearance)) {
     focus = { x: body.pos.x, y: body.pos.y + 0.55, z: body.pos.z };
   }
+  // Dying half inside low cover still leaves the aim buried; climb until the
+  // look point is clear, otherwise every boom from it starts blocked.
+  let climb = 0;
+  while (climb < 3.4 && cameraBlocked(arena, focus, clearance)) {
+    climb += 0.2;
+    focus = { x: focus.x, y: body.pos.y + 0.55 + climb, z: focus.z };
+  }
+  // Between corpse and grave, so the whole dig fits in frame - unless that
+  // pushes the look point into a wall, in which case the body stays the aim.
+  const shifted: Vec3 = {
+    x: focus.x + Math.cos(body.yaw) * GRAVE_FOCUS,
+    y: focus.y,
+    z: focus.z - Math.sin(body.yaw) * GRAVE_FOCUS,
+  };
+  if (!cameraBlocked(arena, shifted, clearance)) focus = shifted;
 
   // Someone standing over the body blocks any eye-level shot, so climb.
   const over = nearestPlayer(body, players) < 2.5;
-  const radius = over ? 1.6 : 2.5;
-  const lift = over ? 2.9 : 1.55;
+  const radius = over ? 2.2 : 3.25;
+  const lift = over ? 3.1 : 1.85;
   const angle = burialAngle(arena, body, players, focus, radius, lift, clearance);
   return orbit(arena, focus, angle, radius, lift, clearance);
 }
@@ -210,6 +241,9 @@ export function burialShot(
  * shot, cleared at death time like the opening shot so the hold never has to
  * re-solve geometry. BURIAL_PUSH_IN of the boom keeps the body inside the frame
  * even at the MIN_STANDOFF floor.
+ *
+ * It is a pure dolly along the opening boom: any sideways or vertical offset
+ * takes the lens off the line that was cleared and can clip a crate corner.
  */
 export function burialPushIn(
   arena: Arena,
@@ -218,7 +252,7 @@ export function burialPushIn(
 ): CameraShot {
   const wanted: Vec3 = {
     x: shot.look.x + (shot.pos.x - shot.look.x) * BURIAL_PUSH_IN,
-    y: shot.look.y + (shot.pos.y - shot.look.y) * BURIAL_PUSH_IN + 0.12,
+    y: shot.look.y + (shot.pos.y - shot.look.y) * BURIAL_PUSH_IN,
     z: shot.look.z + (shot.pos.z - shot.look.z) * BURIAL_PUSH_IN,
   };
   const cleared = clearBoom(arena, shot.look, wanted, clearance);

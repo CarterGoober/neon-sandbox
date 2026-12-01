@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Arena, ArenaSpawn, ArenaTrim } from '../../shared/arena';
 import { crateTexture, floorTexture } from './textures';
+import { installPitShader } from './burialSequence';
 
 const FLOOR_SIZE = 46;
 const CRATE_SIZE = 1.7;
@@ -19,6 +20,8 @@ export function buildArena(arena: Arena, scene: THREE.Scene): THREE.Group {
     roughness: 0.96,
     metalness: 0.0,
   });
+  // Graves cut this floor open cell by cell; see burialSequence.ts.
+  installPitShader(floorMat);
   const blockMat = new THREE.MeshStandardMaterial({ color: 0xfdfaf1, roughness: 0.92 });
   const blockAltMat = new THREE.MeshStandardMaterial({ color: 0xf4eee0, roughness: 0.94 });
   const crateMat = new THREE.MeshStandardMaterial({ map: crateTexture(), roughness: 0.88 });

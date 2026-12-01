@@ -24,6 +24,9 @@ import {
   spectateShot,
   type CameraShot,
 } from '../shared/camera';
+import { BURIAL_SECONDS } from '../shared/burial';
+import { INTERMISSION_SECONDS } from '../shared/protocol';
+import { setBurialCue } from './render/burialSequence';
 import { clamp, rightFromYaw } from '../shared/math';
 import type { PlayerState, SimEvent } from '../shared/types';
 
@@ -31,10 +34,10 @@ const BASE_FOV = 78;
 const SPRINT_FOV = 3;
 const SLIDE_FOV = 9;
 const TOKEN_KEY = 'neon.token';
-/** Practice restarts a lost round in about the time the burial takes. */
-const PRACTICE_INTERMISSION = 3.4;
-/** How long the camera stays on your own body before spectating takes over. */
-const BURIAL_HOLD_MS = 3000;
+/** Practice uses the same break as online, so the burial can finish. */
+const PRACTICE_INTERMISSION = INTERMISSION_SECONDS;
+/** How much of the burial the camera pushes in over, on the burial's clock. */
+const PUSH_IN_SECONDS = 3;
 /**
  * Round-result card. Short on purpose: the grave opens at 0.45 s and the body
  * starts going under at 0.9 s, so the card is gone before the burial reads.
@@ -50,6 +53,13 @@ buildArena(arena, view.scene);
 const effects = new Effects(view.scene);
 const hud = new Hud();
 const audio = new GameAudio();
+
+// Graves make noise in the world: quieter the further they are from the lens.
+setBurialCue((cue, x, z) => {
+  const dx = x - view.camera.position.x;
+  const dz = z - view.camera.position.z;
+  audio.burial(cue, 1.5 / (1 + Math.hypot(dx, dz) * 0.11));
+});
 
 const startScreen = document.getElementById('start-screen');
 const resultScreen = document.getElementById('result');
@@ -98,7 +108,8 @@ let practiceFormat: '1v1' | '2v2' = '2v2';
  */
 const deathCam = {
   id: null as string | null,
-  until: 0,
+  /** Burial-clock seconds spent on this corpse; the hold keys off this, not wall time. */
+  held: 0,
   from: null as CameraShot | null,
   to: null as CameraShot | null,
   mateId: null as string | null,
@@ -108,7 +119,7 @@ const deathCam = {
 
 function resetDeathCam(): void {
   deathCam.id = null;
-  deathCam.until = 0;
+  deathCam.held = 0;
   deathCam.from = null;
   deathCam.to = null;
   deathCam.mateId = null;
@@ -217,7 +228,7 @@ function syncViews(states: PlayerState[], dt: number): void {
     present.add(state.id);
     let cv = characterViews.get(state.id);
     if (!cv) {
-      cv = new CharacterView(paletteForTeam(state.team));
+      cv = new CharacterView(view.scene, paletteForTeam(state.team), arena);
       view.scene.add(cv.root);
       characterViews.set(state.id, cv);
     }
@@ -714,25 +725,26 @@ function frame(nowMs: number): void {
     } else {
       if (deathCam.id !== local.id) {
         deathCam.id = local.id;
-        deathCam.until = nowMs + BURIAL_HOLD_MS;
+        deathCam.held = 0;
         // Both halves of the burial move are solved now, against the geometry as
         // it is at death: the hold only blends between them.
         const opening = burialShot(arena, local, states);
         deathCam.from = opening;
         deathCam.to = burialPushIn(arena, opening);
       }
+      // Same dt the burial animation uses, so the camera can never cut away
+      // before the grave is closed, even on a slow machine.
+      deathCam.held += dt;
       const mate = states.find((p) => p.alive && p.team === local.team && p.id !== local.id);
       const { from, to } = deathCam;
-      if (nowMs < deathCam.until || !mate || !from || !to) {
+      if (deathCam.held < BURIAL_SECONDS || !mate || !from || !to) {
         if (from && to) {
-          const held = Math.min(1, Math.max(0, 1 - (deathCam.until - nowMs) / BURIAL_HOLD_MS));
-          applyShot(mixShots(from, to, held * held * (3 - 2 * held)));
+          const k = Math.min(1, Math.max(0, deathCam.held / PUSH_IN_SECONDS));
+          applyShot(mixShots(from, to, k * k * (3 - 2 * k)));
         }
-        const own = characterViews.get(local.id);
-        if (own) own.root.visible = true;
         status =
-          nowMs < deathCam.until
-            ? `BURIED · ${Math.max(1, Math.ceil((deathCam.until - nowMs) / 1000))}`
+          deathCam.held < BURIAL_SECONDS
+            ? `BURIED · ${Math.max(1, Math.ceil(BURIAL_SECONDS - deathCam.held))}`
             : 'ELIMINATED';
         cinematic = true;
       } else {
@@ -764,6 +776,8 @@ function frame(nowMs: number): void {
         cinematic = true;
       }
     }
+
+
 
     if (!cinematic) {
       // Speed / slide FOV, a little lateral roll and landing dip: all visual.

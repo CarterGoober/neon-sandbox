@@ -11,6 +11,13 @@ import {
   spectateShot,
 } from '../src/shared/camera';
 import { INTERMISSION_SECONDS, ROUNDS_TO_WIN } from '../src/shared/protocol';
+import {
+  BURIAL_SECONDS,
+  BURIAL_TIMING,
+  PIT_VOXELS,
+  pitFloor,
+  pitState,
+} from '../src/shared/burial';
 import { MOVE, stepMovement } from '../src/shared/movement';
 import type { Arena } from '../src/shared/arena';
 import type { Aabb, InputFrame, PlayerState, Vec3 } from '../src/shared/types';
@@ -735,6 +742,7 @@ function input(partial: Partial<InputFrame>): InputFrame {
   let worst = Infinity;
   let worstWhere = '';
   let nearestLens = Infinity;
+  let lensWhere = '';
   const record = (shot: { pos: Vec3; look: Vec3 }, where: string): void => {
     placements++;
     const d = solidDistance(shot.pos);
@@ -747,7 +755,10 @@ function input(partial: Partial<InputFrame>): InputFrame {
       shot.pos.y - shot.look.y,
       shot.pos.z - shot.look.z,
     );
-    if (reach < nearestLens) nearestLens = reach;
+    if (reach < nearestLens) {
+      nearestLens = reach;
+      lensWhere = where;
+    }
   };
 
   for (const spot of spots) {
@@ -787,7 +798,54 @@ function input(partial: Partial<InputFrame>): InputFrame {
     'death and spectate shots keep a readable standoff',
     nearestLens >= lensFloor - 1e-6,
     `${nearestLens.toFixed(2)} m closest lens-to-subject over ${placements} shots` +
-      ` (floor ${lensFloor.toFixed(2)} m)`,
+      ` (floor ${lensFloor.toFixed(2)} m)` +
+      (nearestLens < lensFloor - 1e-6 ? ` (${lensWhere})` : ''),
+  );
+}
+
+// --- Scenario I: the burial is one conserving, continuous excavation ---
+{
+  const dt = 1 / 120;
+  let maxRemoved = 0;
+  let dugDegraded = false;
+  let dirtLeaked = false;
+  let settled = pitState(0);
+  let prev = settled;
+  for (let t = 0; t <= BURIAL_SECONDS + 0.5; t += dt) {
+    const s = pitState(t);
+    maxRemoved = Math.max(maxRemoved, s.removed);
+    if (t < BURIAL_TIMING.refillStart && s.removed < prev.removed) dugDegraded = true;
+    if (s.pile !== s.removed) dirtLeaked = true;
+    if (t <= BURIAL_SECONDS) settled = s;
+    prev = s;
+  }
+
+  check(
+    'the grave is dug out of solid ground and filled back in',
+    maxRemoved === PIT_VOXELS && settled.removed === 0 && settled.open === 0,
+    `${PIT_VOXELS} dirt voxels excavated, ${maxRemoved} out at the peak, 0 missing at the end`,
+  );
+  check(
+    'digging never puts dirt back and the heap always holds all of it',
+    !dugDegraded && !dirtLeaked,
+    'removed voxels only grow until the refill, and the spoil heap matches them exactly',
+  );
+
+  // The hole deepens in cell steps and is deep enough to hold a body that is
+  // lying down: 3 layers of 0.25 m, with the rim untouched outside the oval.
+  const dug = pitState(BURIAL_TIMING.pushStart + 0.2);
+  const deep = -pitFloor(0, 0, dug);
+  const outside = pitFloor(1.1, 0, dug);
+  check(
+    'the cavity is a real depression with solid ground around it',
+    deep >= 0.7 && outside === 0 && dug.pile === dug.removed,
+    `${deep.toFixed(2)} m deep at the centre, ${outside.toFixed(2)} m offset outside the rim`,
+  );
+
+  check(
+    'the burial finishes inside the intermission',
+    BURIAL_SECONDS < INTERMISSION_SECONDS,
+    `${BURIAL_SECONDS.toFixed(2)} s beat inside a ${INTERMISSION_SECONDS.toFixed(1)} s break`,
   );
 }
 

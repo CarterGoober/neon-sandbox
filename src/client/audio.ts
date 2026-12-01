@@ -105,6 +105,31 @@ export class GameAudio {
     this.tone('square', 760, 760, 0.03, 0.07);
   }
 
+  /**
+   * Burial cues. `volume` comes from the grave's distance to the camera, so a
+   * teammate's burial across the arena is a background scrape.
+   */
+  burial(cue: 'poof' | 'dig' | 'dump' | 'fill' | 'thud', volume = 1): void {
+    const v = Math.min(1, Math.max(0.05, volume));
+    if (cue === 'poof') {
+      this.tone('sine', 900, 1500, 0.16, 0.1 * v);
+      this.tone('sine', 1500, 2200, 0.22, 0.06 * v, 0.05);
+      this.noise(0.18, 0.1 * v, { type: 'highpass', freq: 2600 });
+    } else if (cue === 'dig') {
+      this.noise(0.16, 0.5 * v, { type: 'lowpass', freq: 900, sweepTo: 220 });
+      this.tone('sine', 150, 70, 0.14, 0.22 * v);
+    } else if (cue === 'dump') {
+      this.noise(0.2, 0.34 * v, { type: 'lowpass', freq: 620, sweepTo: 260 });
+      this.tone('sine', 110, 62, 0.16, 0.14 * v, 0.03);
+    } else if (cue === 'fill') {
+      this.noise(0.24, 0.4 * v, { type: 'bandpass', freq: 520, sweepTo: 200, q: 0.8 });
+      this.tone('sine', 130, 58, 0.2, 0.16 * v, 0.04);
+    } else {
+      this.tone('sine', 90, 44, 0.22, 0.26 * v);
+      this.noise(0.12, 0.24 * v, { type: 'lowpass', freq: 420 });
+    }
+  }
+
   private tone(
     type: OscillatorType,
     fromHz: number,

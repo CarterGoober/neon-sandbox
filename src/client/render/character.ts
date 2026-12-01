@@ -1,9 +1,15 @@
 import * as THREE from 'three';
+import type { Arena } from '../../shared/arena';
 import type { PlayerState } from '../../shared/types';
 import { WEAPONS } from '../../shared/weapons';
 import { clamp } from '../../shared/math';
 import { createWeaponModel } from './weaponModels';
 import { bodyTexture } from './textures';
+import { BurialSequence } from './burialSequence';
+import { Ragdoll } from './ragdoll';
+import { pitState } from '../../shared/burial';
+
+const UP = new THREE.Vector3(0, 1, 0);
 
 export interface TeamPalette {
   base: string;
@@ -35,8 +41,10 @@ const HEAD_Y = 1.63;
 export class CharacterView {
   readonly root = new THREE.Group();
   private readonly body = new THREE.Group();
-  private readonly grave = new THREE.Group();
-  private readonly mound: THREE.Mesh;
+  private readonly ragdoll = new Ragdoll();
+  private burial: BurialSequence | null = null;
+  private wasAlive = true;
+  private readonly tmpVec = new THREE.Vector3();
   private readonly legL = new THREE.Group();
   private readonly legR = new THREE.Group();
   private readonly armL = new THREE.Group();
@@ -47,12 +55,15 @@ export class CharacterView {
   private weapon: THREE.Group | null = null;
   private weaponId = '';
   private phase = 0;
-  private death = 0;
   private recoil = 0;
   /** Seconds spent fallen; drives the grave plot and the body sinking under. */
   private deadFor = 0;
 
-  constructor(palette: TeamPalette) {
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly palette: TeamPalette,
+    private readonly arena?: Arena,
+  ) {
     const skin = new THREE.MeshStandardMaterial({
       map: bodyTexture(palette.base, palette.dark, palette.light),
       emissive: palette.accent,
@@ -123,62 +134,6 @@ export class CharacterView {
 
     this.root.add(this.body);
 
-    // Turned-earth plot with a neon rim. It hangs off the root, not the body, so
-    // it stays on the floor while the body sinks through it.
-    const earth = new THREE.MeshStandardMaterial({ color: 0x2f2328, roughness: 0.98, metalness: 0.02 });
-    const soil = new THREE.MeshStandardMaterial({ color: 0x1d1418, roughness: 1 });
-    const fresh = new THREE.MeshStandardMaterial({ color: 0x4a373d, roughness: 0.96, metalness: 0.02 });
-    const rimMat = new THREE.MeshStandardMaterial({
-      color: palette.accent,
-      emissive: palette.accent,
-      emissiveIntensity: 0.55,
-      roughness: 0.5,
-    });
-    this.materials.push(earth, soil, fresh, rimMat);
-
-    const plot = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.05, 2.2), earth);
-    plot.position.set(0, 0.025, -0.95);
-    plot.receiveShadow = true;
-    this.grave.add(plot);
-
-    // Soil piles up over the body as it goes under, so the burial reads as
-    // digging rather than the corpse simply fading out.
-    const moundGeo = new THREE.BoxGeometry(0.94, 1, 1.9);
-    moundGeo.translate(0, 0.5, 0);
-    this.mound = new THREE.Mesh(moundGeo, fresh);
-    this.mound.position.set(0, 0.05, -0.95);
-    this.mound.scale.y = 0;
-    this.mound.castShadow = true;
-    this.mound.receiveShadow = true;
-    this.grave.add(this.mound);
-
-    // Clods of dug soil break up the flat rectangle from the death camera.
-    for (const [x, z, s] of [
-      [-0.28, -0.35, 0.2],
-      [0.24, -0.62, 0.16],
-      [-0.14, -1.05, 0.22],
-      [0.3, -1.4, 0.18],
-      [-0.26, -1.72, 0.15],
-      [0.12, -1.94, 0.19],
-    ] as const) {
-      const clod = new THREE.Mesh(new THREE.BoxGeometry(s, 0.07, s * 0.8), soil);
-      clod.position.set(x, 0.055, z);
-      clod.rotation.y = x * 2.1 + z;
-      clod.castShadow = true;
-      this.grave.add(clod);
-    }
-
-    const rim = (w: number, d: number, x: number, z: number): void => {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.025, d), rimMat);
-      strip.position.set(x, 0.052, z);
-      this.grave.add(strip);
-    };
-    rim(0.04, 2.2, -0.5, -0.95);
-    rim(0.04, 2.2, 0.5, -0.95);
-    rim(1.04, 0.04, 0, 0.15);
-    rim(1.04, 0.04, 0, -2.05);
-    this.grave.visible = false;
-    this.root.add(this.grave);
   }
 
   setWeapon(id: string): void {
@@ -201,8 +156,14 @@ export class CharacterView {
   }
 
   update(p: PlayerState, dt: number): void {
+    if (!p.alive) {
+      this.updateDeath(p, dt);
+      return;
+    }
+    if (!this.wasAlive) this.revive(p);
+
     this.root.position.set(p.pos.x, p.pos.y, p.pos.z);
-    this.root.rotation.y = p.yaw;
+    this.root.quaternion.setFromAxisAngle(UP, p.yaw);
 
     const activeId = p.loadout[p.activeSlot] ?? 'rifle';
     this.setWeapon(activeId);
@@ -210,8 +171,6 @@ export class CharacterView {
     const kind = def ? def.slotKind : 'gun';
     const holdingGun = kind === 'gun';
 
-    const targetDeath = p.alive ? 0 : 1;
-    this.death += (targetDeath - this.death) * Math.min(1, dt * 8);
     this.recoil = Math.max(0, this.recoil - dt * 7);
 
     const speed = Math.hypot(p.vel.x, p.vel.z);
@@ -221,17 +180,9 @@ export class CharacterView {
     const lean = p.sliding ? 0.24 : p.onGround ? Math.min(0.15, speed * 0.014) : 0.04;
     const bob = moving ? Math.abs(Math.sin(this.phase)) * 0.035 : Math.sin(this.phase) * 0.012;
 
-    // The burial beat: topple, plot appears, then the body goes under the floor.
-    this.deadFor = p.alive ? 0 : this.deadFor + dt;
-    const under = Math.min(1, Math.max(0, (this.deadFor - 0.9) / 1.5));
-    const sink = p.alive ? 0 : under * under * 2.2;
-    const piled = p.alive ? 0 : Math.min(1, Math.max(0, (this.deadFor - 1.05) / 1.3));
-    this.mound.scale.y = piled * 0.56;
-    this.grave.visible = !p.alive && this.deadFor > 0.45;
-
-    this.body.rotation.x = -Math.PI * 0.5 * this.death - lean;
-    this.body.position.y = (p.sliding ? -0.22 : 0) + bob - this.death * 0.12 - sink;
-    this.head.rotation.x = clamp(p.pitch * 0.7, -0.55, 0.55) * (1 - this.death);
+    this.body.rotation.x = -lean;
+    this.body.position.y = (p.sliding ? -0.22 : 0) + bob;
+    this.head.rotation.x = clamp(p.pitch * 0.7, -0.55, 0.55);
 
     if (p.sliding) {
       this.legL.rotation.x = 1.25;
@@ -250,10 +201,7 @@ export class CharacterView {
 
     const bobArm = moving ? Math.sin(this.phase * 2) * 0.035 : 0;
 
-    if (!p.alive) {
-      this.armL.rotation.set(0.1, 0, 0.25);
-      this.armR.rotation.set(0.1, 0, -0.25);
-    } else if (holdingGun) {
+    if (holdingGun) {
       this.armR.rotation.set(1.08 + bobArm - this.recoil * 0.24, 0.08, -0.32);
       this.armL.rotation.set(1.0 + bobArm, -0.14, 0.6);
     } else if (kind === 'melee') {
@@ -265,7 +213,7 @@ export class CharacterView {
     }
 
     // Weapon sits in the right hand for every slot, not just guns.
-    this.hand.visible = p.alive;
+    this.hand.visible = true;
     this.hand.position.set(
       holdingGun ? 0.48 : kind === 'melee' ? 0.42 : 0.32,
       holdingGun ? 1.3 : kind === 'melee' ? 1.36 : 1.22,
@@ -277,7 +225,73 @@ export class CharacterView {
     }
   }
 
+  /** Seconds since death, on the same clock the burial animation runs. */
+  get burialTime(): number {
+    return this.wasAlive ? 0 : this.deadFor;
+  }
+
+  private revive(p: PlayerState): void {
+    this.wasAlive = true;
+    this.deadFor = 0;
+    this.burial?.dispose(this.scene);
+    this.burial = null;
+    this.body.rotation.set(0, 0, 0);
+    this.body.position.set(0, 0, 0);
+    this.head.rotation.set(clamp(p.pitch * 0.7, -0.55, 0.55), 0, 0);
+    this.root.visible = true;
+  }
+
+  /**
+   * Death is simulated, not a clip: the ragdoll owns the root transform and the
+   * limbs, and the grave is a separate physical object dug beside the body.
+   */
+  private updateDeath(p: PlayerState, dt: number): void {
+    if (this.wasAlive) {
+      this.wasAlive = false;
+      this.deadFor = 0;
+      this.ragdoll.launch(p.pos, p.yaw, p.vel);
+      this.burial?.dispose(this.scene);
+      this.burial = new BurialSequence(
+        this.scene,
+        this.palette,
+        new THREE.Vector3(p.pos.x, p.pos.y, p.pos.z),
+        p.yaw,
+        this.arena,
+      );
+    }
+    this.deadFor += dt;
+    const state = pitState(this.deadFor);
+    // The shovel eases the body toward the open grave and stops once it is over
+    // the hole, so it cannot be bulldozed across the arena.
+    let shove: { x: number; y: number; z: number } | null = null;
+    if (state.push > 0 && this.burial) {
+      const dx = this.burial.pit.x - this.ragdoll.pos.x;
+      const dz = this.burial.pit.z - this.ragdoll.pos.z;
+      const gap = Math.hypot(dx, dz);
+      if (gap > 0.12) shove = { x: (dx / gap) * 16, y: 0, z: (dz / gap) * 16 };
+    }
+    const r = this.ragdoll;
+    r.update(dt, this.burial ? this.burial.supportAt : () => p.pos.y, shove);
+
+    this.root.quaternion.copy(r.quat);
+    const off = r.rootOffset(this.tmpVec);
+    this.root.position.set(r.pos.x - off.x, r.pos.y - off.y, r.pos.z - off.z);
+    this.body.rotation.set(0, 0, 0);
+    this.body.position.set(0, 0, 0);
+    this.armL.rotation.set(r.armL.x, 0, r.armL.z);
+    this.armR.rotation.set(r.armR.x, 0, r.armR.z);
+    this.legL.rotation.set(r.legL.x, 0, r.legL.z);
+    this.legR.rotation.set(r.legR.x, 0, r.legR.z);
+    this.head.rotation.set(0.25, 0, 0.12);
+    this.hand.visible = false;
+    // The refill buries the body; no point drawing it under the dirt.
+    this.root.visible = this.deadFor < 5.6;
+    this.burial?.update(dt, this.deadFor, r.pos);
+  }
+
   dispose(): void {
+    this.burial?.dispose(this.scene);
+    this.burial = null;
     disposeTree(this.root);
     for (const mat of this.materials) mat.dispose();
   }

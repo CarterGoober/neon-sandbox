@@ -179,12 +179,12 @@ rather than in any one transport.
 - **The reset is total.** When the intermission ends everyone returns at a spawn
   with full health, a full magazine and the default loadout; corpses from the last
   round are cleared with the same reset.
-- **Intermission.** Six seconds in the peer and server duels, so the round result
-  is readable. In practice it is 3.4 s: a lost round restarts in about the time the
-  burial takes instead of making you wait out the full beat. A banner calls the
-  round start, the round result and the running round wins.
-- **Your death is yours to watch.** The camera holds on your own body for three
-  seconds - the burial beat - and only then cuts to a living teammate, whose
+- **Intermission.** 6.8 s in every mode, so the result is readable and the burial
+  fits. A banner calls the round start, the round result and the running round
+  wins.
+- **Your death is yours to watch.** The camera holds on your own body for the
+  whole 6.15 s burial - the beat is timed on the burial's own clock, so it cannot
+  cut away mid-dig - and only then cuts to a living teammate, whose
   third-person view you watch until the reset. If nobody is left standing, the
   camera keeps the grave in frame instead of staring at a wall. The HUD line reads
   `BURIED 3`, `ELIMINATED` or `SPECTATING <name>`, and the aim reticle and slide
@@ -197,9 +197,23 @@ The whole move is solved once when the death starts - a wider opening shot and a
 short push-in, both already pulled clear of the geometry - and the hold only blends
 between the two, so it cannot snap or clip if the killer circles the body.
 
-The burial itself animates: the body topples, a turned-earth plot with a neon rim
-and a few soil clods appears under it, and the body sinks through the plot into the
-floor while the camera pushes in. The plot stays until the round resets. The
+The burial is one continuous physical beat, not a set of clips. The body becomes a
+ragdoll the moment it dies - a single rigid torso on a capsule contact test, with
+underdamped spring limbs - and topples under an inverted-pendulum torque, so it
+accelerates into the ground the way a falling person does, bounces once and settles
+flat. It cannot roll past flat, which is what keeps a ragdoll from standing back up.
+A shovel then poofs into existence, digs the grave out of the real arena floor - a
+world-space cut in the floor shader on the same 0.25 m grid as the dirt voxels, so
+the rim is blocky and the hole is empty space, not a decal - and piles the removed
+dirt beside it. The body stays live through all of it: the shovel leans on it and
+shoves it into the hole, it drops to the grave floor, and the refill pours the spoil
+back over it (the body keeps the grave floor as its support, so the rising dirt
+buries it instead of lifting it). The shovel poofs out and the ground is restored.
+Scoops, tips and impacts fire dig, dump, fill and poof cues through the audio mixer
+with distance falloff; particles spray off the blade and off the landing. The grave
+is placed on whichever side of the body is free - it turns a quarter at a time -
+so the shovel never digs through a crate. Everything is a handful of floats per
+corpse and four pit slots, so several simultaneous deaths stay cheap. The
 spectator camera is a wider over-the-shoulder orbit around the teammate; its side is
 latched per teammate, and its boom eases outward but snaps inward when cover cuts
 it, so it stays out of walls without jumping. Both walk the boom out from the body
@@ -315,7 +329,8 @@ slide cooldown blocks immediate re-slide: yes
 slide from a standstill is refused: yes
 ```
 
-`npm run smoke` — 37/37 checks pass, including the round rules, camera placement,
+`npm run smoke` — 41/41 checks pass, including the round rules, camera placement,
+burial schedule and excavation,
 cover, movement, difficulty and bot regressions:
 
 ```

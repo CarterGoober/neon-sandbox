@@ -13,8 +13,8 @@ export const SNAPSHOT_HZ = 20;
 
 /** Best-of-three: the first team to take two rounds takes the match. */
 export const ROUNDS_TO_WIN = 2;
-/** Seconds between rounds, long enough for the burial and a look at the score. */
-export const INTERMISSION_SECONDS = 6;
+/** Seconds between rounds: the burial beat plus a moment to read the score. */
+export const INTERMISSION_SECONDS = 6.8;
 export const RECONNECT_GRACE_MS = 20_000;
 export const MAX_NAME_LENGTH = 12;
 
