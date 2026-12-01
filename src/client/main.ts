@@ -74,6 +74,7 @@ const panelTag = startScreen?.querySelector('.tag') as HTMLElement | null;
 const playButton = document.getElementById('play-button') as HTMLButtonElement | null;
 const quickMatchButton = document.getElementById('quick-match') as HTMLButtonElement | null;
 const queueCancelButton = document.getElementById('queue-cancel') as HTMLButtonElement | null;
+const queueReadyButton = document.getElementById('queue-ready') as HTMLButtonElement | null;
 const practiceButton = document.getElementById('practice') as HTMLButtonElement | null;
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('#difficulty button[data-difficulty]'),
@@ -102,6 +103,8 @@ type LobbyState = 'lobby' | 'searching' | 'ready' | 'paused';
 
 let transport: Transport | null = null;
 let lobbyState: LobbyState = 'lobby';
+/** Opted in to being paired. Reset by every fresh search and every match. */
+let queueReady = false;
 let showingResult = false;
 let shake = 0;
 let recoil = 0;
@@ -178,12 +181,12 @@ function renderLobby(players: LobbyPlayer[]): void {
   lobbyNames.replaceChildren(
     ...players.map((player) => {
       const item = document.createElement('li');
-      item.className = player.status;
+      item.className = player.ready ? 'ready' : player.status;
       const name = document.createElement('span');
       name.textContent = player.name;
       const state = document.createElement('span');
       state.className = 'state';
-      state.textContent = player.status === 'searching' ? 'SEARCHING' : 'IDLE';
+      state.textContent = player.ready ? 'READY' : player.status === 'searching' ? 'SEARCHING' : 'IDLE';
       item.append(name, state);
       return item;
     }),
@@ -233,6 +236,25 @@ function applyScreen(): void {
 function setLobby(state: LobbyState): void {
   lobbyState = state;
   applyScreen();
+}
+
+function applyReady(): void {
+  if (!queueReadyButton) return;
+  queueReadyButton.textContent = queueReady ? 'READY · WAITING' : 'READY UP';
+  queueReadyButton.classList.toggle('selected', queueReady);
+  queueReadyButton.setAttribute('aria-pressed', String(queueReady));
+}
+
+/**
+ * Readiness is a deliberate second step: queueing only says "keep me in line",
+ * so two players are paired once they have both said they are ready.
+ */
+function toggleReady(): void {
+  if (!(transport instanceof SocketTransport) || lobbyState !== 'searching') return;
+  queueReady = !queueReady;
+  transport.setReady(queueReady);
+  applyReady();
+  setStatus(queueReady ? 'READY · WAITING FOR AN OPPONENT' : 'SEARCHING FOR OPPONENT');
 }
 
 const input = new InputController(canvas, (locked) => {
@@ -359,6 +381,8 @@ function leaveToLobby(): void {
   clearViews();
   hideResult();
   lobbyState = 'lobby';
+  queueReady = false;
+  applyReady();
   setStatus('READY');
   if (modeLabel) modeLabel.textContent = 'ONLINE 1V1';
   setNet('OFFLINE');
@@ -410,6 +434,8 @@ function cancelSearch(): void {
   // The transport decides what to do with the socket: keep a live one, drop a
   // pending retry, and report OFFLINE itself if it ends up with nothing.
   transport.cancelQueue();
+  queueReady = false;
+  applyReady();
   setLobby('lobby');
   setStatus('READY');
   if (modeLabel) modeLabel.textContent = 'ONLINE 1V1';
@@ -427,9 +453,20 @@ function duelEvents(): DuelEvents {
       if (text === 'OFFLINE') renderLobby([]);
     },
     onWelcome: (token) => writeToken(token),
-    onQueue: (waitedMs) => setStatus(`SEARCHING FOR OPPONENT · ${Math.floor(waitedMs / 1000)}S`),
+    onQueue: (waitedMs) => {
+      // A tick already in flight when the search ends must not repaint the lobby
+      // with "SEARCHING" (or overwrite an error) after CANCEL was pressed.
+      if (lobbyState !== 'searching') return;
+      const seconds = Math.floor(waitedMs / 1000);
+      setStatus(
+        queueReady ? `READY · WAITING · ${seconds}S` : `SEARCHING FOR OPPONENT · ${seconds}S`,
+      );
+    },
     onLobby: (players) => renderLobby(players),
     onMatch: (info) => {
+      // The match owns the queue now; a stale READY button must not come back.
+      queueReady = false;
+      applyReady();
       if (modeLabel) modeLabel.textContent = 'DUEL';
       if (info.resumed) {
         // Refresh rejoin: the duel is already running, so go straight into it and
@@ -455,6 +492,8 @@ function duelEvents(): DuelEvents {
 
 function startDuel(): void {
   hideResult();
+  queueReady = false;
+  applyReady();
   setLobby('searching');
   setStatus('CONNECTING TO SERVER…');
 
@@ -672,6 +711,11 @@ quickMatchButton?.addEventListener('click', (event) => {
 queueCancelButton?.addEventListener('click', (event) => {
   event.stopPropagation();
   cancelSearch();
+});
+
+queueReadyButton?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  toggleReady();
 });
 
 practiceButton?.addEventListener('click', (event) => {

@@ -611,6 +611,12 @@ body.dead-cam #slide-meter {
 #start-screen .panel {
   width: min(440px, calc(100vw - 48px));
   padding: 34px 36px 30px;
+  /* A short viewport cannot fit the whole panel, and the overlay is fixed, so
+     the panel scrolls inside itself instead of clipping its actions away. */
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: rgba(255, 253, 247, 0.92);
   border: 1px solid rgba(18, 16, 20, 0.12);
   border-top: 3px solid var(--red);
@@ -749,6 +755,32 @@ body.dead-cam #slide-meter {
   color: var(--red-deep);
 }
 
+#lobby-names li.ready .state {
+  color: var(--red);
+}
+
+/* Ready-up sits above cancel: while searching it is the one positive action. */
+#queue-ready {
+  width: 100%;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  color: var(--ink);
+  background: rgba(18, 16, 20, 0.06);
+  border: 1px solid rgba(18, 16, 20, 0.2);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+#queue-ready.selected {
+  color: #fff;
+  background: var(--red);
+  border-color: var(--red);
+  box-shadow: 0 0 22px rgba(255, 47, 77, 0.35);
+}
+
 .callsign {
   display: flex;
   align-items: center;
@@ -780,6 +812,15 @@ body.dead-cam #slide-meter {
 .lobby-actions {
   display: grid;
   gap: 8px;
+}
+
+/*
+ * The ready/cancel row belongs to a search in progress. It must default to
+ * hidden: it is a grid like every other action row, so without this it would
+ * show an inert READY button in the lobby and add its height there.
+ */
+#queue-cancel-row {
+  display: none;
 }
 
 /* While searching, the mode controls step aside so cancel is the only action. */

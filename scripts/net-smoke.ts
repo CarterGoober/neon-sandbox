@@ -83,7 +83,7 @@ function connect(
   name: string,
   token?: string,
   ip?: string,
-  options: { queue?: boolean } = {},
+  options: { queue?: boolean; ready?: boolean } = {},
 ): Promise<TestClient> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(
@@ -127,6 +127,10 @@ function connect(
             // being paired into a duel.
             if (options.queue !== false) {
               ws.send(JSON.stringify({ t: 'queue' } satisfies ClientMessage));
+              // Pairing needs two ready players, so a plain client opts in too.
+              if (options.ready !== false) {
+                ws.send(JSON.stringify({ t: 'ready', ready: true } satisfies ClientMessage));
+              }
             }
             resolve(client);
           }
@@ -725,6 +729,105 @@ function freePort(): Promise<number> {
       `${watcher.lobby?.length ?? 0} online after the drop`,
     );
 
+    watcher.ws.close();
+  } finally {
+    await server.close();
+  }
+}
+
+// --- A reconnecting socket always gets the roster ---
+{
+  const server = await startServer(0);
+  try {
+    const first = await connect(server.port, 'SOLO', undefined, undefined, { queue: false });
+    const sawFirst = await until(() => (first.lobby?.length ?? 0) === 1, 3000);
+
+    // Same token, same session, same name: the roster is byte-identical to the
+    // last broadcast, so only a direct send can reach this new socket.
+    const resumed = await connect(
+      server.port,
+      'SOLO',
+      first.token ?? undefined,
+      undefined,
+      { queue: false },
+    );
+    const sawResumed = await until(() => (resumed.lobby?.length ?? 0) === 1, 3000);
+    check(
+      'a socket that reconnects with its token still receives the roster',
+      sawFirst && sawResumed && resumed.lobby?.[0]?.name === 'SOLO',
+      `first socket ${first.lobby?.length ?? 0} online, resumed ${resumed.lobby?.length ?? 0}`,
+    );
+
+    resumed.ws.close();
+  } finally {
+    await server.close();
+  }
+}
+
+// --- Ready-up: a match needs both players to opt in ---
+{
+  const server = await startServer(0);
+  try {
+    const watcher = await connect(server.port, 'WATCHER', undefined, undefined, { queue: false });
+    const alpha = await connect(server.port, 'ALPHA', undefined, undefined, { queue: false });
+    const bravo = await connect(server.port, 'BRAVO', undefined, undefined, { queue: false });
+
+    send(alpha, { t: 'queue', name: 'ALPHA' });
+    send(bravo, { t: 'queue', name: 'BRAVO' });
+    await wait(600);
+    check(
+      'queued players are not paired before they are ready',
+      alpha.info === null && bravo.info === null,
+      `alpha ${alpha.info ? 'matched' : 'waiting'}, bravo ${bravo.info ? 'matched' : 'waiting'}`,
+    );
+
+    send(alpha, { t: 'ready', ready: true });
+    await wait(600);
+    const rosterSaysReady = await until(
+      () => (watcher.lobby ?? []).some((p) => p.name === 'ALPHA' && p.ready),
+      2000,
+    );
+    check(
+      'one ready player still waits, and the roster says ready',
+      alpha.info === null && bravo.info === null && rosterSaysReady,
+      `alpha ${alpha.info ? 'matched' : 'waiting'}, roster ready ${rosterSaysReady}`,
+    );
+
+    send(bravo, { t: 'ready', ready: true });
+    const paired = await until(() => alpha.info !== null && bravo.info !== null, 3000);
+    check(
+      'both ready players are paired',
+      paired && alpha.info?.roomId === bravo.info?.roomId && !!alpha.info?.roomId,
+      `room ${alpha.info?.roomId ?? 'none'}`,
+    );
+
+    alpha.ws.close();
+    bravo.ws.close();
+
+    // Readiness belongs to one search: leaving drops it, so the next queue is
+    // a fresh, unready entry rather than a silent instant match.
+    const charlie = await connect(server.port, 'CHARLIE', undefined, undefined, { queue: false });
+    send(charlie, { t: 'queue', name: 'CHARLIE' });
+    send(charlie, { t: 'ready', ready: true });
+    const readySeen = await until(
+      () => (watcher.lobby ?? []).some((p) => p.name === 'CHARLIE' && p.ready),
+      2000,
+    );
+    send(charlie, { t: 'leave' });
+    const cleared = await until(
+      () =>
+        (watcher.lobby ?? []).some(
+          (p) => p.name === 'CHARLIE' && !p.ready && p.status === 'idle',
+        ),
+      2000,
+    );
+    check(
+      'leaving the queue clears readiness',
+      readySeen && cleared,
+      `ready seen ${readySeen}, back to idle and not ready ${cleared}`,
+    );
+
+    charlie.ws.close();
     watcher.ws.close();
   } finally {
     await server.close();

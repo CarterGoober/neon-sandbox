@@ -34,6 +34,8 @@ interface Session extends RoomPeer {
   room: Room | null;
   queued: boolean;
   queuedAt: number;
+  /** Opted in to being paired; reset by every fresh queue join. */
+  ready: boolean;
 }
 
 /** What a load balancer or uptime probe needs to decide the process is healthy. */
@@ -179,6 +181,7 @@ export function startServer(
       room: null,
       queued: false,
       queuedAt: 0,
+      ready: false,
       send: (message: ServerMessage) => send(session.ws, message),
     };
     byToken.set(token, session);
@@ -203,24 +206,48 @@ export function startServer(
   const MAX_LOBBY_ROSTER = 64;
 
   /**
-   * Pushes who is in the lobby to every live socket. It is derived from session
-   * state rather than tracked separately, so there is nothing to keep in sync:
-   * queued-but-not-in-a-room is searching, everything else in the lobby is idle.
+   * The roster as it stands now: who is in the lobby, and who is waiting. A
+   * session inside a duel is left out rather than listed as idle - it cannot be
+   * matched, so reporting it as available would be a lie.
    */
-  const broadcastLobby = (): void => {
+  const roster = (): LobbyPlayer[] => {
     const players: LobbyPlayer[] = [];
     for (const session of byPlayer.values()) {
-      if (!isLive(session) || players.length >= MAX_LOBBY_ROSTER) continue;
+      if (!isLive(session) || session.room || players.length >= MAX_LOBBY_ROSTER) continue;
       players.push({
         id: session.playerId,
         name: session.name,
-        status: session.queued && !session.room ? 'searching' : 'idle',
+        status: session.queued ? 'searching' : 'idle',
+        ready: session.queued && session.ready,
       });
     }
     players.sort((a, b) => a.name.localeCompare(b.name));
+    return players;
+  };
+
+  /** Sends the roster to one socket, whatever was broadcast last. */
+  const sendRoster = (session: Session): void => {
+    if (isLive(session)) session.send({ t: 'lobby', players: roster() });
+  };
+
+  let lastRoster = '';
+  /**
+   * Broadcasts only when the roster changed, and reports whether it sent.
+   *
+   * A socket that has just arrived has missed every earlier broadcast, and its
+   * roster is often identical to the last one - a refresh that takes over its
+   * own session changes nothing at all - so the caller sends it one directly
+   * when this returns false.
+   */
+  const broadcastLobby = (): boolean => {
+    const players = roster();
+    const key = JSON.stringify(players);
+    if (key === lastRoster) return false;
+    lastRoster = key;
     for (const session of byPlayer.values()) {
       if (isLive(session)) session.send({ t: 'lobby', players });
     }
+    return true;
   };
 
   const roomClosed = (room: Room): void => {
@@ -266,12 +293,22 @@ export function startServer(
     }
   };
 
+  /**
+   * Pairs the first two waiting players who have both opted in. A session that
+   * is queued but not ready keeps its place without blocking the pair behind it.
+   */
   const pumpQueue = (): void => {
     pruneQueue();
-    while (queue.length >= 2) {
-      const a = queue.shift();
-      const b = queue.shift();
+    for (;;) {
+      const first = queue.findIndex((session) => session.ready);
+      if (first < 0) return;
+      const second = queue.findIndex((session, index) => index > first && session.ready);
+      if (second < 0) return;
+      const a = queue[first];
+      const b = queue[second];
       if (!a || !b) return;
+      queue.splice(second, 1);
+      queue.splice(first, 1);
       startRoom(a, b);
     }
   };
@@ -296,6 +333,8 @@ export function startServer(
     }
     session.queued = true;
     session.queuedAt = Date.now();
+    // Queueing is an intent to wait, not an intent to play: readiness is opt-in.
+    session.ready = false;
     queue.push(session);
     pumpQueue();
   };
@@ -308,6 +347,7 @@ export function startServer(
   const leaveQueue = (session: Session): void => {
     if (!session.queued || session.room) return;
     session.queued = false;
+    session.ready = false;
     const index = queue.indexOf(session);
     if (index >= 0) queue.splice(index, 1);
     console.log(`[queue] ${session.name} left`);
@@ -439,7 +479,10 @@ export function startServer(
             resumed: session.room !== null,
           });
           if (session.room) session.room.connect(session);
-          broadcastLobby();
+          // The roster may be byte-identical to the last broadcast (same session,
+          // same name), so the deduplicated broadcast stays quiet - but this
+          // socket is new and has never seen one.
+          if (!broadcastLobby()) sendRoster(session);
           return;
         }
 
@@ -451,7 +494,7 @@ export function startServer(
           token: session.token,
           resumed: false,
         });
-        broadcastLobby();
+        if (!broadcastLobby()) sendRoster(session);
         return;
       }
 
@@ -471,6 +514,14 @@ export function startServer(
           break;
         case 'leave':
           leaveQueue(session);
+          broadcastLobby();
+          break;
+        case 'ready':
+          // Readiness only means something while waiting: a session already in a
+          // room is playing, and one that never queued has nothing to be ready for.
+          if (!session.queued || session.room) break;
+          session.ready = message.ready === true;
+          pumpQueue();
           broadcastLobby();
           break;
         case 'input': {

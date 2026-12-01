@@ -5,7 +5,7 @@ import type { InputFrame, SimEvent, Snapshot } from './types';
  * simulation itself lives in src/shared and is imported by both sides, so this
  * file only carries what crosses the socket: intent in, state and events out.
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** Simulation is fixed at 30 Hz; renders run as fast as the display allows. */
 export const TICK_HZ = 30;
@@ -26,6 +26,8 @@ export interface LobbyPlayer {
   id: string;
   name: string;
   status: 'idle' | 'searching';
+  /** Searching and opted in to being paired right now. */
+  ready: boolean;
 }
 
 export interface MatchInfo {
@@ -40,6 +42,7 @@ export type ClientMessage =
   | { t: 'hello'; name: string; token?: string }
   | { t: 'queue'; name?: string }
   | { t: 'leave' }
+  | { t: 'ready'; ready: boolean }
   | { t: 'input'; frame: InputFrame };
 
 export type ServerMessage =
@@ -82,6 +85,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'hello':
     case 'queue':
     case 'leave':
+    case 'ready':
     case 'input':
       return value as ClientMessage;
     default:

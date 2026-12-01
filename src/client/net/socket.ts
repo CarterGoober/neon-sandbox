@@ -56,6 +56,12 @@ const MAX_SMOOTH_ERROR = 2.5;
 export class SocketTransport implements Transport {
   readonly mode = 'duel' as const;
   localId = '';
+  /**
+   * Set once the server answers with another protocol version. Its messages are
+   * then not safe to interpret, so nothing else is sent - queueing would only
+   * earn ticks that repaint the mismatch error as an ordinary search.
+   */
+  incompatible = false;
 
   private readonly arena: Arena;
   private ws: WebSocket | null = null;
@@ -64,6 +70,8 @@ export class SocketTransport implements Transport {
   private readonly events: DuelEvents;
   /** Set when the page asks to queue; flushed once the socket is greeted. */
   private wantQueue = false;
+  /** Readiness intent, flushed with the queue after a reconnect drops it. */
+  private wantReady = false;
   /** Cleared by the first welcome: the load-time dial has done its job. */
   private resuming: boolean;
 
@@ -199,8 +207,14 @@ export class SocketTransport implements Transport {
    * resume, so queueing reuses it instead of opening a second connection.
    */
   queue(name?: string): void {
+    if (this.incompatible) {
+      this.events.onError?.('Server protocol mismatch - reload the page.');
+      return;
+    }
     if (name) this.name = name;
     this.wantQueue = true;
+    // A fresh search starts unready: readiness is a separate, deliberate choice.
+    this.wantReady = false;
     if (!this.connected) {
       // A cancelled search can leave the socket down, so dial again - but only
       // when there is no socket at all. A socket that is still connecting, or a
@@ -211,6 +225,12 @@ export class SocketTransport implements Transport {
       return;
     }
     this.send({ t: 'queue', name: this.name });
+  }
+
+  /** Opt in to (or out of) being paired. The server drops readiness on any re-queue. */
+  setReady(ready: boolean): void {
+    this.wantReady = ready;
+    this.send({ t: 'ready', ready });
   }
 
   private get connected(): boolean {
@@ -234,6 +254,7 @@ export class SocketTransport implements Transport {
    */
   cancelQueue(): void {
     this.wantQueue = false;
+    this.wantReady = false;
     this.send({ t: 'leave' });
     if (this.wanted) return; // A duel still owns this socket.
     if (this.retryTimer !== null) {
@@ -314,12 +335,16 @@ export class SocketTransport implements Transport {
         this.resuming = false;
         this.events.onWelcome?.(message.token);
         if (message.version !== PROTOCOL_VERSION) {
+          this.incompatible = true;
           this.events.onError?.('Server protocol mismatch - reload the page.');
           return;
         }
         // A reload only observes here: it resumes a live duel, or waits for the
         // player to ask for one. Never queue without being asked.
-        if (this.wantQueue) this.send({ t: 'queue', name: this.name });
+        if (this.wantQueue) {
+          this.send({ t: 'queue', name: this.name });
+          if (this.wantReady) this.send({ t: 'ready', ready: true });
+        }
         return;
       case 'queue':
         this.events.onQueue?.(message.waitedMs);

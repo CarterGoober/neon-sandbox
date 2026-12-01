@@ -41,7 +41,8 @@ Online works without the server: press **HOST ONLINE**, send the invite it gives
 you to the other player, paste their reply back, and they paste the invite and the
 answer. The host's tab runs the match and the guest plays from it. With
 `npm run server` running, **SERVER DUEL** in two tabs is the hosted version of the
-same duel and needs no code exchange. **PRACTICE VS BOTS** starts the offline
+same duel and needs no code exchange: each tab queues, then presses **READY UP**,
+and the match starts once both tabs are ready. **PRACTICE VS BOTS** starts the offline
 match with the same simulation run in the tab. The **1V1 / 2V2** switch above the
 button picks the format: 1v1 is you against KILN, 2v2 adds VEX on your side and
 NULL-7 against you. **EASY / MEDIUM / HARD** beneath it picks the bot tier; MEDIUM
@@ -420,7 +421,7 @@ PASS  death and spectate shots keep a readable standoff
                                                 2.47 m closest lens-to-subject over 10680 shots
 ```
 
-`npm run net-smoke` — 41/41 checks pass against the real server. Twenty cover
+`npm run net-smoke` — 46/46 checks pass against the real server. Twenty cover
 the duel with two genuine WebSocket clients: pairing, opposite teams, snapshots,
 authoritative movement, forged damage ignored, nonsense input clamped, malformed
 messages survived, a rocket blast arriving at both clients as an event, a
@@ -439,10 +440,15 @@ sends a going-away close on `SIGTERM` and exits 0. The last one leaves the queue
 from a waiting client and checks that the slot frees and the next player is not
 paired with it. Four more cover the presence roster: a client sees itself online,
 queueing shows it as searching to everyone else, leaving the queue returns it to
-idle, and a closed socket drops it from the roster.
+idle, a closed socket drops it from the roster, and a socket that reconnects with
+its token still receives one even though the roster itself did not change. Four
+cover ready-up: two
+queued players are not paired until both opt in, one ready player keeps waiting
+with the roster showing it, both ready players are paired, and leaving the queue
+clears readiness.
 
 `npm run typecheck` is clean under `strict` with `noUnusedLocals`, and
-`npm run build` produces `dist/` (`583 kB` JS, `14.5 kB` CSS before gzip).
+`npm run build` produces `dist/` (`583 kB` JS, `15.0 kB` CSS before gzip).
 
 ## Deploying
 
