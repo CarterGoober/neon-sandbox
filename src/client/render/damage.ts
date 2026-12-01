@@ -21,7 +21,9 @@ import type { Aabb, Projectile, Vec3 } from '../../shared/types';
  * hole, and the texture only re-uploads on the frames a blast actually changed it.
  *
  * Everything that moves in the wake of destruction - dirt chunks, the rocket -
- * lives in fixed-size pools here, so a match of demolition never allocates.
+ * lives in a fixed-size pool here. The one thing that grows is the crater face
+ * buffer, which doubles only when a long match has carved more faces than it
+ * holds, so no blast is ever left half-drawn.
  */
 
 const { nx, ny, nz, x0, y0, z0 } = VOX_BOUNDS;
@@ -105,8 +107,8 @@ export function installDamageShader(material: THREE.Material): void {
 
 /* --------------------------------------------------------------- craters */
 
-/** Most crater quads one field can hold; a match of demolition stays well under. */
-const CRATER_CAP = 9000;
+/** Faces the crater starts with; the buffer doubles when a match outgrows it. */
+const CRATER_START = 2048;
 
 const UP_Z = new THREE.Vector3(0, 0, 1);
 
@@ -120,7 +122,14 @@ const UP_Z = new THREE.Vector3(0, 0, 1);
  * field changes, drawn as one instanced mesh.
  */
 export class Crater {
-  private readonly mesh: THREE.InstancedMesh;
+  private mesh: THREE.InstancedMesh;
+  private readonly scene: THREE.Scene;
+  private readonly geometry = new THREE.PlaneGeometry(1, 1);
+  private readonly material = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 1,
+    metalness: 0,
+  });
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly pos = new THREE.Vector3();
@@ -132,14 +141,37 @@ export class Crater {
   private stamped = -1;
 
   constructor(scene: THREE.Scene) {
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 });
-    this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, CRATER_CAP);
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.castShadow = false;
-    this.mesh.receiveShadow = true;
-    this.mesh.frustumCulled = false;
-    this.mesh.count = 0;
+    this.scene = scene;
+    this.mesh = this.allocate(CRATER_START);
     scene.add(this.mesh);
+  }
+
+  private allocate(capacity: number): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(this.geometry, this.material, capacity);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    // Allocates the colour buffer that a grow copies into.
+    mesh.setColorAt(0, this.colour.setHex(0xffffff));
+    return mesh;
+  }
+
+  /**
+   * The field is subtractive, so a long match only ever adds faces. When a pass
+   * fills the buffer it doubles in place and keeps the faces already placed,
+   * instead of dropping the tail of the newest blast.
+   */
+  private grow(): void {
+    const old = this.mesh;
+    const next = this.allocate(old.instanceMatrix.count * 2);
+    next.instanceMatrix.array.set(old.instanceMatrix.array);
+    if (old.instanceColor && next.instanceColor) next.instanceColor.array.set(old.instanceColor.array);
+    this.scene.remove(old);
+    old.dispose();
+    this.scene.add(next);
+    this.mesh = next;
   }
 
   sync(destruction: Destruction): void {
@@ -147,12 +179,10 @@ export class Crater {
     this.stamped = destruction.version;
     let n = 0;
     for (const key of destruction.all()) {
-      if (n >= CRATER_CAP) break;
       const cell = indicesOf(key);
       const centre = keyCentre(key);
       for (let axis = 0; axis < 3; axis++) {
         for (const sign of [1, -1]) {
-          if (n >= CRATER_CAP) break;
           const ix = cell.ix + (axis === 0 ? sign : 0);
           const iy = cell.iy + (axis === 1 ? sign : 0);
           const iz = cell.iz + (axis === 2 ? sign : 0);
@@ -203,6 +233,7 @@ export class Crater {
           const xIsAcross = Math.abs(this.lx.getComponent(across)) > 0.5;
           this.scale.set(xIsAcross ? spanA : spanB, xIsAcross ? spanB : spanA, 1);
           this.m.compose(this.pos, this.q, this.scale);
+          if (n === this.mesh.instanceMatrix.count) this.grow();
           this.mesh.setMatrixAt(n, this.m);
           // A hole is packed earth, not the colour of the block that was cut:
           // the pit's floor catches the light, its walls sit in shadow.

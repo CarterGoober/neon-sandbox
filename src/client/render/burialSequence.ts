@@ -108,7 +108,6 @@ export function installPitShader(material: THREE.Material): void {
           }
         }`,
       );
-    material.userData.shader = shader;
   };
   material.needsUpdate = true;
 }
@@ -151,7 +150,6 @@ export class BurialSequence {
   private readonly ox: number;
   private readonly oz: number;
   private readonly slot: number;
-  private readonly state: PitState = pitState(0);
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
 
@@ -309,7 +307,7 @@ export class BurialSequence {
     this.shovel.add(this.scoopDirt);
 
     this.slot = reserveSlot();
-    this.applyVoxels(1);
+    this.applyVoxels(1, 0);
     this.applyHeap(0);
     if (burialCue) burialCue('poof', this.pit.x, this.pit.z);
   }
@@ -360,7 +358,6 @@ export class BurialSequence {
 
   update(dt: number, t: number, body?: THREE.Vector3): void {
     const state = pitState(t);
-    Object.assign(this.state, state);
     this.applyVoxels(state.open, state.deep);
     this.applyHeap(state.pile);
     if (this.slot >= 0) {
@@ -377,7 +374,7 @@ export class BurialSequence {
    * Writes the voxel instance matrices for the current excavation. Called when
    * the dig step changes, not every frame: the hole changes four times.
    */
-  private applyVoxels(open: number, deep = this.state.deep): void {
+  private applyVoxels(open: number, deep: number): void {
     const key = Math.round(open * 100) * 10 + deep;
     if (key === this.lastVoxels) return;
     this.lastVoxels = key;

@@ -90,44 +90,15 @@ export function keyCentre(key: number): Vec3 {
 /**
  * Cells a spherical blast removes, nearest first and then by key so the result
  * is identical on every machine. `cap` keeps a bazooka from taking the whole map
- * apart in one shot.
+ * apart in one shot. Only cells inside a collision volume are candidates: a
+ * blast in open air would otherwise spend its whole budget on nothing.
  */
 export function carveKeys(
   center: Vec3,
   radius: number,
-  cap = 320,
-  solid?: Uint8Array,
+  cap: number,
+  solid: Uint8Array,
 ): number[] {
-  // Only cells that are actually inside a collision volume can be blown away;
-  // a blast in open air would otherwise spend its whole budget on nothing.
-  if (solid) return carveSolid(center, radius, cap, solid);
-  const found: Array<{ key: number; d: number }> = [];
-  const minIx = Math.max(0, Math.floor((center.x - radius - x0) / VOX));
-  const maxIx = Math.min(nx - 1, Math.floor((center.x + radius - x0) / VOX));
-  const minIy = Math.max(0, Math.floor((center.y - radius - y0) / VOX));
-  const maxIy = Math.min(ny - 1, Math.floor((center.y + radius - y0) / VOX));
-  const minIz = Math.max(0, Math.floor((center.z - radius - z0) / VOX));
-  const maxIz = Math.min(nz - 1, Math.floor((center.z + radius - z0) / VOX));
-  const r2 = radius * radius;
-
-  for (let iz = minIz; iz <= maxIz; iz++) {
-    for (let iy = minIy; iy <= maxIy; iy++) {
-      for (let ix = minIx; ix <= maxIx; ix++) {
-        const dx = x0 + (ix + 0.5) * VOX - center.x;
-        const dy = y0 + (iy + 0.5) * VOX - center.y;
-        const dz = z0 + (iz + 0.5) * VOX - center.z;
-        const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 > r2) continue;
-        found.push({ key: cellIndex(ix, iy, iz), d: d2 });
-      }
-    }
-  }
-
-  found.sort((a, b) => a.d - b.d || a.key - b.key);
-  return found.slice(0, cap).map((entry) => entry.key);
-}
-
-function carveSolid(center: Vec3, radius: number, cap: number, solid: Uint8Array): number[] {
   const found: Array<{ key: number; d: number }> = [];
   const minIx = Math.max(0, Math.floor((center.x - radius - x0) / VOX));
   const maxIx = Math.min(nx - 1, Math.floor((center.x + radius - x0) / VOX));
