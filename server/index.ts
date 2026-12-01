@@ -12,6 +12,7 @@ import {
   parseClientMessage,
   type ClientMessage,
   type LobbyPlayer,
+  type MatchFormat,
   type ServerMessage,
 } from '../src/shared/protocol';
 import type { InputFrame } from '../src/shared/types';
@@ -36,6 +37,8 @@ interface Session extends RoomPeer {
   queuedAt: number;
   /** Opted in to being paired; reset by every fresh queue join. */
   ready: boolean;
+  /** What this session wants to play. Only `1v1` can be matched today. */
+  format: MatchFormat;
 }
 
 /** What a load balancer or uptime probe needs to decide the process is healthy. */
@@ -70,6 +73,10 @@ function wrapAngle(value: number): number {
   if (a > Math.PI) a -= twoPi;
   if (a < -Math.PI) a += twoPi;
   return a;
+}
+
+function cleanFormat(raw: unknown): MatchFormat | null {
+  return raw === '1v1' || raw === '2v2' ? raw : null;
 }
 
 function cleanName(raw: unknown): string {
@@ -182,6 +189,7 @@ export function startServer(
       queued: false,
       queuedAt: 0,
       ready: false,
+      format: '1v1',
       send: (message: ServerMessage) => send(session.ws, message),
     };
     byToken.set(token, session);
@@ -219,6 +227,7 @@ export function startServer(
         name: session.name,
         status: session.queued ? 'searching' : 'idle',
         ready: session.queued && session.ready,
+        format: session.format,
       });
     }
     players.sort((a, b) => a.name.localeCompare(b.name));
@@ -294,15 +303,19 @@ export function startServer(
   };
 
   /**
-   * Pairs the first two waiting players who have both opted in. A session that
-   * is queued but not ready keeps its place without blocking the pair behind it.
+   * Pairs the first two waiting players who have both opted in, and only with
+   * someone queued for the same format. A session that is queued but not ready
+   * keeps its place without blocking the pair behind it.
    */
   const pumpQueue = (): void => {
     pruneQueue();
     for (;;) {
       const first = queue.findIndex((session) => session.ready);
       if (first < 0) return;
-      const second = queue.findIndex((session, index) => index > first && session.ready);
+      const format = queue[first]?.format;
+      const second = queue.findIndex(
+        (session, index) => index > first && session.ready && session.format === format,
+      );
       if (second < 0) return;
       const a = queue[first];
       const b = queue[second];
@@ -322,6 +335,12 @@ export function startServer(
       return;
     }
     if (session.room || session.queued) return;
+    if (session.format !== '1v1') {
+      // A room is two peers, so a 2v2 queue would wait for a match that cannot
+      // exist yet: refuse it rather than park the player in silence.
+      session.send({ t: 'error', message: '2V2 online is not available yet - pick 1V1.' });
+      return;
+    }
     pruneQueue();
     if (queue.length >= maxQueue) {
       session.send({ t: 'error', message: 'Queue is full; try again in a moment.' });
@@ -504,14 +523,20 @@ export function startServer(
       }
 
       switch (message.t) {
-        case 'queue':
+        case 'queue': {
           // The page may have opened the socket on load to resume, then the
           // player typed a callsign before queueing.
           session.name = cleanName(message.name ?? session.name);
+          const format = cleanFormat(message.format);
+          // Switching format mid-wait must not leave a 1v1 entry asking for 2v2:
+          // drop out first, then join again under the new format.
+          if (format && session.queued && format !== session.format) leaveQueue(session);
+          if (format) session.format = format;
           joinQueue(session);
           // Also covers a callsign that changed on the way into the queue.
           broadcastLobby();
           break;
+        }
         case 'leave':
           leaveQueue(session);
           broadcastLobby();

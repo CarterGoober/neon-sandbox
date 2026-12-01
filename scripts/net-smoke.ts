@@ -834,6 +834,89 @@ function freePort(): Promise<number> {
   }
 }
 
+// --- Readiness survives a reconnect while queued ---
+{
+  const server = await startServer(0);
+  try {
+    const alpha = await connect(server.port, 'ALPHA', undefined, undefined, { queue: false });
+    const bravo = await connect(server.port, 'BRAVO', undefined, undefined, { queue: false });
+    send(alpha, { t: 'queue', name: 'ALPHA', format: '1v1' });
+    send(alpha, { t: 'ready', ready: true });
+    send(bravo, { t: 'queue', name: 'BRAVO', format: '1v1' });
+    const readyBefore = await until(
+      () => (bravo.lobby ?? []).some((p) => p.name === 'ALPHA' && p.ready),
+      2000,
+    );
+    const token = alpha.token ?? '';
+
+    // The socket dies mid-search. The page dials again with its token and
+    // re-sends the queue and the readiness it still intends to hold; without
+    // that the player would silently fall back to plain waiting.
+    alpha.ws.close();
+    await wait(300);
+    const again = await connect(server.port, 'ALPHA', token, undefined, { queue: false });
+    send(again, { t: 'queue', name: 'ALPHA', format: '1v1' });
+    send(again, { t: 'ready', ready: true });
+
+    const readyAfter = await until(
+      () => (bravo.lobby ?? []).some((p) => p.name === 'ALPHA' && p.ready),
+      3000,
+    );
+    const stillWaiting = again.info === null && bravo.info === null;
+    send(bravo, { t: 'ready', ready: true });
+    const paired = await until(() => again.info !== null && bravo.info !== null, 3000);
+    check(
+      'readiness survives a reconnect while queued',
+      readyBefore &&
+        readyAfter &&
+        stillWaiting &&
+        paired &&
+        again.info?.roomId === bravo.info?.roomId,
+      `ready before ${readyBefore}, after ${readyAfter}, still waiting ${stillWaiting}, matched ${paired}`,
+    );
+
+    again.ws.close();
+    bravo.ws.close();
+  } finally {
+    await server.close();
+  }
+}
+
+// --- Format reaches the server, and a format it cannot serve is refused ---
+{
+  const server = await startServer(0);
+  try {
+    const watcher = await connect(server.port, 'WATCHER', undefined, undefined, { queue: false });
+    const solo = await connect(server.port, 'SOLO', undefined, undefined, { queue: false });
+    send(solo, { t: 'queue', name: 'SOLO', format: '1v1' });
+    const carried = await until(
+      () => (watcher.lobby ?? []).some((p) => p.name === 'SOLO' && p.format === '1v1'),
+      3000,
+    );
+    check(
+      'the queued format reaches the roster',
+      carried,
+      `SOLO ${(watcher.lobby ?? []).find((p) => p.name === 'SOLO')?.format ?? 'missing'}`,
+    );
+
+    const duo = await connect(server.port, 'DUO', undefined, undefined, { queue: false });
+    send(duo, { t: 'queue', name: 'DUO', format: '2v2' });
+    const refused = await until(() => duo.errors.length > 0, 3000);
+    await wait(200);
+    check(
+      'a 2v2 queue is refused while online 2v2 is unbuilt',
+      refused && duo.errors.some((e) => /2v2 online/i.test(e)) && duo.info === null,
+      duo.errors.join(' | ') || 'no error',
+    );
+
+    solo.ws.close();
+    duo.ws.close();
+    watcher.ws.close();
+  } finally {
+    await server.close();
+  }
+}
+
 // --- Per-address connection and queue caps (behind a proxy) ---
 await withEnv(
   {

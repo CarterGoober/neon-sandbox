@@ -7,6 +7,7 @@ import {
   nextSeq,
   type ClientMessage,
   type LobbyPlayer,
+  type MatchFormat,
   type MatchInfo,
   type ServerMessage,
 } from '../../shared/protocol';
@@ -67,6 +68,8 @@ export class SocketTransport implements Transport {
   private ws: WebSocket | null = null;
   private token: string | null;
   private name: string;
+  /** Format sent with every queue (and re-sent after a reconnect). */
+  private format: MatchFormat = '1v1';
   private readonly events: DuelEvents;
   /** Set when the page asks to queue; flushed once the socket is greeted. */
   private wantQueue = false;
@@ -206,12 +209,13 @@ export class SocketTransport implements Transport {
    * Ask to be matched. The page keeps one socket open from load so a refresh can
    * resume, so queueing reuses it instead of opening a second connection.
    */
-  queue(name?: string): void {
+  queue(name?: string, format?: MatchFormat): void {
     if (this.incompatible) {
       this.events.onError?.('Server protocol mismatch - reload the page.');
       return;
     }
     if (name) this.name = name;
+    if (format) this.format = format;
     this.wantQueue = true;
     // A fresh search starts unready: readiness is a separate, deliberate choice.
     this.wantReady = false;
@@ -224,7 +228,7 @@ export class SocketTransport implements Transport {
       if (this.ws === null && this.retryTimer === null) this.connect();
       return;
     }
-    this.send({ t: 'queue', name: this.name });
+    this.send({ t: 'queue', name: this.name, format: this.format });
   }
 
   /** Opt in to (or out of) being paired. The server drops readiness on any re-queue. */
@@ -342,7 +346,7 @@ export class SocketTransport implements Transport {
         // A reload only observes here: it resumes a live duel, or waits for the
         // player to ask for one. Never queue without being asked.
         if (this.wantQueue) {
-          this.send({ t: 'queue', name: this.name });
+          this.send({ t: 'queue', name: this.name, format: this.format });
           if (this.wantReady) this.send({ t: 'ready', ready: true });
         }
         return;

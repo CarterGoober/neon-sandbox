@@ -5,7 +5,7 @@ import type { InputFrame, SimEvent, Snapshot } from './types';
  * simulation itself lives in src/shared and is imported by both sides, so this
  * file only carries what crosses the socket: intent in, state and events out.
  */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 /** Simulation is fixed at 30 Hz; renders run as fast as the display allows. */
 export const TICK_HZ = 30;
@@ -18,6 +18,9 @@ export const INTERMISSION_SECONDS = 6.8;
 export const RECONNECT_GRACE_MS = 20_000;
 export const MAX_NAME_LENGTH = 12;
 
+/** Formats the lobby understands. Online play is 1v1 until the room takes four. */
+export type MatchFormat = '1v1' | '2v2';
+
 /**
  * One line of the lobby roster. Names and status only: no addresses, no tokens,
  * nothing a player could use to reach anyone else's connection.
@@ -28,6 +31,8 @@ export interface LobbyPlayer {
   status: 'idle' | 'searching';
   /** Searching and opted in to being paired right now. */
   ready: boolean;
+  /** The format this session is queueing for (or chose last). */
+  format: MatchFormat;
 }
 
 export interface MatchInfo {
@@ -40,7 +45,7 @@ export interface MatchInfo {
 
 export type ClientMessage =
   | { t: 'hello'; name: string; token?: string }
-  | { t: 'queue'; name?: string }
+  | { t: 'queue'; name?: string; format?: MatchFormat }
   | { t: 'leave' }
   | { t: 'ready'; ready: boolean }
   | { t: 'input'; frame: InputFrame };

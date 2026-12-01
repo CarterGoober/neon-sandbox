@@ -42,7 +42,9 @@ you to the other player, paste their reply back, and they paste the invite and t
 answer. The host's tab runs the match and the guest plays from it. With
 `npm run server` running, **SERVER DUEL** in two tabs is the hosted version of the
 same duel and needs no code exchange: each tab queues, then presses **READY UP**,
-and the match starts once both tabs are ready. **PRACTICE VS BOTS** starts the offline
+and the match starts once both tabs are ready. Online is **1v1 for now**: picking
+2V2 and pressing SERVER DUEL is refused with a message until the room can hold
+four players (2V2 stays available for practice). **PRACTICE VS BOTS** starts the offline
 match with the same simulation run in the tab. The **1V1 / 2V2** switch above the
 button picks the format: 1v1 is you against KILN, 2v2 adds VEX on your side and
 NULL-7 against you. **EASY / MEDIUM / HARD** beneath it picks the bot tier; MEDIUM
@@ -421,7 +423,7 @@ PASS  death and spectate shots keep a readable standoff
                                                 2.47 m closest lens-to-subject over 10680 shots
 ```
 
-`npm run net-smoke` — 46/46 checks pass against the real server. Twenty cover
+`npm run net-smoke` — 49/49 checks pass against the real server. Twenty cover
 the duel with two genuine WebSocket clients: pairing, opposite teams, snapshots,
 authoritative movement, forged damage ignored, nonsense input clamped, malformed
 messages survived, a rocket blast arriving at both clients as an event, a
@@ -445,7 +447,9 @@ its token still receives one even though the roster itself did not change. Four
 cover ready-up: two
 queued players are not paired until both opt in, one ready player keeps waiting
 with the roster showing it, both ready players are paired, and leaving the queue
-clears readiness.
+clears readiness. Three more cover what a re-queue must remember and what the
+server may accept: readiness survives a reconnect while queued, the queued format
+reaches the roster, and a 2v2 queue is refused while online 2v2 is unbuilt.
 
 `npm run typecheck` is clean under `strict` with `noUnusedLocals`, and
 `npm run build` produces `dist/` (`583 kB` JS, `15.0 kB` CSS before gzip).

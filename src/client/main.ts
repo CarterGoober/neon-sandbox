@@ -111,7 +111,11 @@ let recoil = 0;
 let fov = BASE_FOV;
 let wasGrounded = true;
 let botDifficulty: BotDifficulty = 'medium';
-let practiceFormat: '1v1' | '2v2' = '2v2';
+/**
+ * Defaults to 1v1, matching the markup: it is the format online can serve, so
+ * the first SERVER DUEL press must not need a mode change first.
+ */
+let practiceFormat: '1v1' | '2v2' = '1v1';
 /** Corpse we are holding the camera on, and when the burial beat ends. */
 /**
  * Everything the death camera latches, in one object so a reset cannot miss a
@@ -186,7 +190,11 @@ function renderLobby(players: LobbyPlayer[]): void {
       name.textContent = player.name;
       const state = document.createElement('span');
       state.className = 'state';
-      state.textContent = player.ready ? 'READY' : player.status === 'searching' ? 'SEARCHING' : 'IDLE';
+      state.textContent = player.ready
+        ? 'READY'
+        : player.status === 'searching'
+          ? `SEARCHING ${player.format.toUpperCase()}`
+          : 'IDLE';
       item.append(name, state);
       return item;
     }),
@@ -499,13 +507,13 @@ function startDuel(): void {
 
   // The socket opened at load may still be here waiting for a duel to resume.
   if (transport instanceof SocketTransport) {
-    transport.queue(callsign());
+    transport.queue(callsign(), practiceFormat);
     return;
   }
 
   const next = new SocketTransport({ arena, name: callsign(), token: readToken(), events: duelEvents() });
   activate(next);
-  next.queue(callsign());
+  next.queue(callsign(), practiceFormat);
 }
 
 // --- peer-to-peer duel ---------------------------------------------------
