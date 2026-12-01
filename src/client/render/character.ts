@@ -322,17 +322,24 @@ export class CharacterView {
     }
     this.deadFor += dt;
     const state = pitState(this.deadFor);
-    // The shovel eases the body toward the open grave and stops once it is over
-    // the hole, so it cannot be bulldozed across the arena.
+    const r = this.ragdoll;
+    // The shovel steers the body over the lip and lets go at the centre of the
+    // hole. A flat acceleration pushed the corpse past the grave and left it
+    // skittering on the rim for the rest of the beat.
     let shove: { x: number; y: number; z: number } | null = null;
     if (state.push > 0 && this.burial) {
-      const dx = this.burial.pit.x - this.ragdoll.pos.x;
-      const dz = this.burial.pit.z - this.ragdoll.pos.z;
+      const dx = this.burial.pit.x - r.pos.x;
+      const dz = this.burial.pit.z - r.pos.z;
       const gap = Math.hypot(dx, dz);
-      // A shovel in the back, not a nudge: the body has to clear the lip.
-      if (gap > 0.12) shove = { x: (dx / gap) * 26, y: 0, z: (dz / gap) * 26 };
+      if (gap > 0.06) {
+        const want = Math.min(3.2, gap * 3);
+        shove = {
+          x: ((dx / gap) * want - r.vel.x) * 10,
+          y: 0,
+          z: ((dz / gap) * want - r.vel.z) * 10,
+        };
+      }
     }
-    const r = this.ragdoll;
     r.update(dt, this.burial ? this.burial.supportAt : () => p.pos.y, shove);
 
     this.root.quaternion.copy(r.quat);

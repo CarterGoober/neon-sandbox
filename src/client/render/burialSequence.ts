@@ -102,7 +102,13 @@ export function installPitShader(material: THREE.Material): void {
         for (int i = 0; i < ${MAX_PITS}; i++) {
           vec4 pit = uPits[i];
           if (pit.z > 0.0) {
-            vec2 cell = floor((vPitWorld.xz - pit.xy) / ${PIT.cell.toFixed(4)} + 0.5);
+            // pit.w is the grave's yaw. The pit is dug in the body's frame, so
+            // the world delta is turned back into that frame before snapping to
+            // the dirt grid; an unrotated grid cut the hole somewhere else.
+            vec2 d = vPitWorld.xz - pit.xy;
+            float c = cos(pit.w);
+            float s = sin(pit.w);
+            vec2 cell = floor(vec2(c * d.x - s * d.y, s * d.x + c * d.y) / ${PIT.cell.toFixed(4)} + 0.5);
             float f = length(vec2(cell.x / ${PIT.halfWidth.toFixed(4)}, cell.y / ${PIT.halfLength.toFixed(4)}));
             if (f < pit.z) discard;
           }
@@ -150,6 +156,7 @@ export class BurialSequence {
   private readonly ox: number;
   private readonly oz: number;
   private readonly slot: number;
+  private readonly yaw: number;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
 
@@ -182,10 +189,15 @@ export class BurialSequence {
     yaw: number,
     arena?: Arena,
   ) {
-    const local = chooseGrave(feet, yaw, arena);
+    // `chooseGrave` answers in world space, but every prop below hangs off the
+    // grave group, which already carries the body's yaw. Un-turn the offset so
+    // the props land on the pit instead of a second, rotated copy of it.
+    const world = chooseGrave(feet, yaw, arena);
+    const local = world.clone().applyAxisAngle(UP, -yaw);
     this.ox = local.x;
     this.oz = local.z;
-    this.pit.set(feet.x + local.x, feet.y, feet.z + local.z);
+    this.pit.set(feet.x + world.x, feet.y, feet.z + world.z);
+    this.yaw = yaw;
     this.baseY = feet.y;
     this.group.position.set(feet.x, feet.y, feet.z);
     this.group.rotation.y = yaw;
@@ -349,9 +361,15 @@ export class BurialSequence {
    * rising fill or snapped up to the surface when the rim closes.
    */
   supportAt = (x: number, z: number): number => {
+    // The oval is dug in the grave's frame, so the world delta is un-turned
+    // before the test: otherwise the body drops through solid-looking floor.
     const dx = x - this.pit.x;
     const dz = z - this.pit.z;
-    return cellRadius(dx / PIT.cell, dz / PIT.cell) < 1
+    const c = Math.cos(this.yaw);
+    const s = Math.sin(this.yaw);
+    const lx = c * dx - s * dz;
+    const lz = s * dx + c * dz;
+    return cellRadius(lx / PIT.cell, lz / PIT.cell) < 1
       ? this.baseY - PIT.layers * PIT.cell
       : this.baseY;
   };
@@ -361,7 +379,7 @@ export class BurialSequence {
     this.applyVoxels(state.open, state.deep);
     this.applyHeap(state.pile);
     if (this.slot >= 0) {
-      pitUniforms.value[this.slot]?.set(this.pit.x, this.pit.z, state.open, 1);
+      pitUniforms.value[this.slot]?.set(this.pit.x, this.pit.z, state.open, this.yaw);
     }
     this.updateShovel(state, t, body);
     this.updateBits(dt);
