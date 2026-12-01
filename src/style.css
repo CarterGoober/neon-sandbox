@@ -41,6 +41,7 @@ canvas#game {
   user-select: none;
   text-transform: uppercase;
   letter-spacing: 0.08em;
+  transition: opacity 180ms ease;
 }
 
 /* Top score bar */
@@ -591,14 +592,18 @@ body.dead-cam #slide-meter {
   border-radius: 3px;
 }
 
-/* Start screen */
+/* Start screen: a scrim over the hub, not a card on a blur */
 #start-screen {
   position: fixed;
   inset: 0;
   display: grid;
   place-items: center;
-  background: radial-gradient(circle at 50% 40%, rgba(245, 241, 230, 0.94), rgba(214, 206, 188, 0.97));
-  backdrop-filter: blur(3px);
+  background: linear-gradient(
+    100deg,
+    rgba(245, 241, 230, 0.58) 0%,
+    rgba(245, 241, 230, 0.16) 42%,
+    rgba(214, 206, 188, 0.34) 100%
+  );
   z-index: 5;
   transition: opacity 180ms ease;
 }
@@ -607,6 +612,20 @@ body.dead-cam #slide-meter {
   opacity: 0;
   pointer-events: none;
 }
+
+/* The duel HUD belongs to a match; the hub is a place, not a scoreboard. */
+body.in-hub #hud {
+  opacity: 0;
+}
+
+/* Wide: the card sits left and your character stands beside it. */
+@media (min-width: 900px) {
+  #start-screen {
+    place-items: center start;
+    padding-left: 7vw;
+  }
+}
+
 
 #start-screen .panel {
   width: min(440px, calc(100vw - 48px));
@@ -622,6 +641,18 @@ body.dead-cam #slide-meter {
   border-top: 3px solid var(--red);
   box-shadow: 0 30px 70px rgba(40, 30, 20, 0.22);
   color: var(--ink);
+}
+
+/* Portrait: the card docks to the top, leaving the lower frame to the hub. */
+@media (max-width: 760px) {
+  #start-screen {
+    place-items: start center;
+    padding-top: 12px;
+  }
+
+  #start-screen .panel {
+    max-height: 56dvh;
+  }
 }
 
 #start-screen h1 {

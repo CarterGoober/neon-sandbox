@@ -6,6 +6,7 @@ import { CharacterView, paletteForTeam } from './render/character';
 import { Effects } from './render/effects';
 import { Debris, RocketView, syncDamage } from './render/damage';
 import { BLAST_CELL_CAP } from '../shared/match';
+import { PLAYER_LOADOUT } from '../shared/weapons';
 import { CHIP_CELLS } from '../shared/destruction';
 import { Hud } from './ui/hud';
 import { InputController } from './input';
@@ -289,6 +290,66 @@ window.addEventListener('keydown', (event) => {
   const muted = audio.toggleMute();
   audioState?.classList.toggle('on', muted);
 });
+
+/* ------------------------------------------------------------ spawn-in hub */
+
+/**
+ * The lobby is a place: your character stands on a spawn pad under a fixed
+ * lens, so the start screen sits over the arena instead of a card on a blur.
+ * Nothing is simulated here - the same idle a match would show, driven by a
+ * still state.
+ */
+const hubPad = arena.spawns[0];
+const hubPlayer: PlayerState = {
+  id: 'hub',
+  name: 'YOU',
+  team: 0,
+  isBot: false,
+  styleId: 'standard',
+  pos: { ...hubPad.pos },
+  vel: { x: 0, y: 0, z: 0 },
+  yaw: hubPad.yaw,
+  pitch: 0,
+  onGround: true,
+  sliding: false,
+  slideEndsAt: 0,
+  slideReadyAt: 0,
+  health: 100,
+  alive: true,
+  respawnAt: 0,
+  lastDamageAt: -100,
+  kills: 0,
+  deaths: 0,
+  loadout: [...PLAYER_LOADOUT],
+  activeSlot: 0,
+  ammo: [],
+  reserve: [],
+  reloadEndsAt: 0,
+  nextFireAt: [],
+};
+const hubView = new CharacterView(view.scene, paletteForTeam(0), arena);
+view.scene.add(hubView.root);
+
+/**
+ * One fixed three-quarter view. The lens aims past the character's left
+ * shoulder so it stands beside the card, not behind it; portrait docks the card
+ * to the top and looks up to leave the bottom of the frame to the character.
+ */
+function placeHubCamera(): void {
+  if (Math.abs(view.camera.fov - BASE_FOV) > 0.01) {
+    fov = BASE_FOV;
+    view.camera.fov = BASE_FOV;
+    view.camera.updateProjectionMatrix();
+  }
+  const { pos } = hubPad;
+  if (window.innerWidth < 760) {
+    view.camera.position.set(pos.x, 1.5, pos.z - 4.9);
+    view.camera.lookAt(pos.x, 2.9, pos.z);
+    return;
+  }
+  view.camera.position.set(pos.x - 1.4, 1.78, pos.z - 3.6);
+  view.camera.lookAt(pos.x + 1.6, 1.02, pos.z - 0.2);
+}
 
 const characterViews = new Map<string, CharacterView>();
 
@@ -856,6 +917,7 @@ function handleEvents(events: SimEvent[]): void {
 }
 
 let lastFrame = performance.now();
+let lastInHub: boolean | null = null;
 
 function frame(nowMs: number): void {
   requestAnimationFrame(frame);
@@ -872,6 +934,19 @@ function frame(nowMs: number): void {
   const local = active ? (states.find((p) => p.id === active.localId) ?? null) : null;
 
   syncViews(states, dt);
+
+  // With no player to follow the lens holds on the hub, and the duel HUD has
+  // nothing to report: your character waits on its pad until a match starts.
+  const inHub = local === null;
+  if (inHub) {
+    hubView.update(hubPlayer, dt);
+    placeHubCamera();
+  }
+  hubView.root.visible = inHub;
+  if (inHub !== lastInHub) {
+    lastInHub = inHub;
+    document.body.classList.toggle('in-hub', inHub);
+  }
 
   if (active) {
     const latest = active.latest();
