@@ -70,6 +70,7 @@ interface TestClient {
   snapshot: Snapshot | null;
   events: SimEvent[];
   opponent: 'left' | 'back' | null;
+  opponentName: string | null;
   errors: string[];
   /** Last roster broadcast received, if any. */
   lobby: LobbyPlayer[] | null;
@@ -99,6 +100,7 @@ function connect(
       snapshot: null,
       events: [],
       opponent: null,
+      opponentName: null,
       errors: [],
       lobby: null,
       seq: 0,
@@ -147,6 +149,7 @@ function connect(
           break;
         case 'opponent':
           client.opponent = message.state;
+          client.opponentName = message.name;
           break;
         case 'lobby':
           client.lobby = message.players;
@@ -254,6 +257,49 @@ function me(client: TestClient): import('../src/shared/types').PlayerState | und
   );
 }
 
+// --- A 2v2 side forfeits only when both of its players are gone ---
+{
+  const room = new Room('squads', arena, 3, () => undefined);
+  const messages: ServerMessage[] = [];
+  const peer = (playerId: string, name: string) => ({
+    playerId,
+    name,
+    send: (message: ServerMessage) => messages.push(message),
+  });
+  room.join(peer('r1', 'RED-1'), 0);
+  room.join(peer('r2', 'RED-2'), 0);
+  room.join(peer('c1', 'CYAN-1'), 1);
+  room.join(peer('c2', 'CYAN-2'), 1);
+  room.start();
+
+  const first = messages.find((message) => message.t === 'match');
+  const info = first?.t === 'match' ? first.info : null;
+  const names = (list: { name: string }[] | undefined): string =>
+    (list ?? []).map((p) => p.name).sort().join('+');
+  check(
+    'a 2v2 room names both opponents and the teammate',
+    names(info?.opponents) === 'CYAN-1+CYAN-2' && names(info?.teammates) === 'RED-2',
+    info ? `vs ${names(info.opponents)} with ${names(info.teammates)}` : 'no match message',
+  );
+
+  room.disconnect('r2');
+  for (let i = 0; i < 50 && !room.isEnded; i++) room.tick(0.5);
+  check(
+    'one player down does not forfeit the 2v2 side',
+    !room.isEnded && room.match.phase === 'live',
+    room.isEnded ? 'room closed with a teammate still playing' : `phase ${room.match.phase}`,
+  );
+
+  room.disconnect('r1');
+  for (let i = 0; i < 50 && !room.isEnded; i++) room.tick(0.5);
+  const over = messages.find((message) => message.t === 'over');
+  check(
+    'a 2v2 side with nobody left forfeits',
+    room.isEnded && over?.t === 'over' && over.winner === 1 && over.reason === 'disconnect',
+    over?.t === 'over' ? `winner ${over.winner}, ${over.reason}` : 'no result sent',
+  );
+}
+
 const server = await startServer(0);
 try {
   const alpha = await connect(server.port, 'ALPHA');
@@ -272,8 +318,10 @@ try {
   );
   check(
     'roster names the opponent',
-    alpha.info?.opponent.name === 'BRAVO' && bravo.info?.opponent.name === 'ALPHA',
-    `${alpha.info?.opponent.name} vs ${bravo.info?.opponent.name}`,
+    alpha.info?.opponents[0]?.name === 'BRAVO' &&
+      bravo.info?.opponents[0]?.name === 'ALPHA' &&
+      alpha.info?.teammates.length === 0,
+    `${alpha.info?.opponents[0]?.name} vs ${bravo.info?.opponents[0]?.name}`,
   );
 
   await until(() => alpha.snapshot !== null && bravo.snapshot !== null, 3000);
@@ -412,6 +460,9 @@ try {
           sprint: true,
           yaw: clear ? aim.yaw : Math.atan2(-(spot.x - self.pos.x), -(spot.z - self.pos.z)),
           pitch: clear ? aim.pitch : 0,
+          // Back to the rifle: the rocket check before this one spends the tube,
+          // so aiming with whatever is still selected can leave nothing to fire.
+          slot: 0,
           fire: clear,
         }),
       });
@@ -447,7 +498,11 @@ try {
   bravo.ws.close();
 
   const announced = await until(() => alpha.opponent === 'left', 3000);
-  check('a dropped opponent is announced', announced, `alpha saw "${alpha.opponent}"`);
+  check(
+    'a dropped opponent is announced by name',
+    announced && alpha.opponentName === 'BRAVO',
+    `alpha saw "${alpha.opponent}" from ${alpha.opponentName}`,
+  );
 
   await wait(400);
   const bravo2 = await connect(server.port, 'BRAVO', bravoToken);
@@ -882,7 +937,7 @@ function freePort(): Promise<number> {
   }
 }
 
-// --- Format reaches the server, and a format it cannot serve is refused ---
+// --- Format reaches the server and opens its own queue ---
 {
   const server = await startServer(0);
   try {
@@ -901,12 +956,18 @@ function freePort(): Promise<number> {
 
     const duo = await connect(server.port, 'DUO', undefined, undefined, { queue: false });
     send(duo, { t: 'queue', name: 'DUO', format: '2v2' });
-    const refused = await until(() => duo.errors.length > 0, 3000);
+    const accepted = await until(
+      () =>
+        (watcher.lobby ?? []).some(
+          (p) => p.name === 'DUO' && p.format === '2v2' && p.status === 'searching',
+        ),
+      3000,
+    );
     await wait(200);
     check(
-      'a 2v2 queue is refused while online 2v2 is unbuilt',
-      refused && duo.errors.some((e) => /2v2 online/i.test(e)) && duo.info === null,
-      duo.errors.join(' | ') || 'no error',
+      'a 2v2 queue is accepted and waits with no error',
+      accepted && duo.errors.length === 0 && duo.info === null,
+      duo.errors.join(' | ') || 'DUO searching 2v2',
     );
 
     solo.ws.close();
@@ -916,6 +977,86 @@ function freePort(): Promise<number> {
     await server.close();
   }
 }
+
+// --- 2v2: four ready peers in one room; each format drains on its own ---
+await withEnv({ MAX_QUEUED_PER_IP: '6' }, async () => {
+  const server = await startServer(0);
+  try {
+    const redA = await connect(server.port, 'RED-A', undefined, undefined, { queue: false });
+    const redB = await connect(server.port, 'RED-B', undefined, undefined, { queue: false });
+    const cyanA = await connect(server.port, 'CYAN-A', undefined, undefined, { queue: false });
+    const cyanB = await connect(server.port, 'CYAN-B', undefined, undefined, { queue: false });
+
+    // Staggered so the queue order - and so the sides - are the ones named here.
+    const duo = async (client: TestClient): Promise<void> => {
+      send(client, { t: 'queue', name: client.name, format: '2v2' });
+      send(client, { t: 'ready', ready: true });
+      await wait(80);
+    };
+    await duo(redA);
+    await duo(redB);
+    await duo(cyanA);
+    check(
+      'a 2v2 group waits for its fourth player',
+      [redA, redB, cyanA].every((client) => client.info === null) && redA.errors.length === 0,
+      `red ${redA.info ? 'matched' : 'waiting'}, ${redA.errors.join(' | ') || 'no errors'}`,
+    );
+
+    // A ready 1v1 pair queued behind the forming group must not wait for it.
+    const alpha = await connect(server.port, 'ALPHA', undefined, undefined, { queue: false });
+    const bravo = await connect(server.port, 'BRAVO', undefined, undefined, { queue: false });
+    send(alpha, { t: 'queue', name: 'ALPHA', format: '1v1' });
+    send(alpha, { t: 'ready', ready: true });
+    send(bravo, { t: 'queue', name: 'BRAVO', format: '1v1' });
+    send(bravo, { t: 'ready', ready: true });
+    const pairThrough = await until(
+      () => alpha.info !== null && alpha.info.roomId === bravo.info?.roomId,
+      3000,
+    );
+    check(
+      'a forming 2v2 group does not hold up a ready 1v1 pair',
+      pairThrough && redA.info === null && cyanA.info === null,
+      `1v1 room ${alpha.info?.roomId ?? 'none'}, 2v2 still waiting ${redA.info === null && cyanB.info === null}`,
+    );
+
+    await duo(cyanB);
+    const formed = await until(
+      () => [redA, redB, cyanA, cyanB].every((client) => client.info !== null),
+      3000,
+    );
+    const roomId = redA.info?.roomId ?? '';
+    check(
+      'four ready 2v2 players share one room, two a side',
+      formed &&
+        roomId !== '' &&
+        [redB, cyanA, cyanB].every((client) => client.info?.roomId === roomId) &&
+        redA.info?.team === redB.info?.team &&
+        cyanA.info?.team === cyanB.info?.team &&
+        redA.info?.team !== cyanA.info?.team,
+      `room ${roomId || 'none'}, red ${redA.info?.team}/${redB.info?.team}, cyan ${cyanA.info?.team}/${cyanB.info?.team}`,
+    );
+
+    const named = (list: { name: string }[] | undefined): string =>
+      (list ?? []).map((p) => p.name).sort().join('+');
+    check(
+      'a 2v2 player is told both opponents and the teammate',
+      named(redA.info?.opponents) === 'CYAN-A+CYAN-B' &&
+        named(redA.info?.teammates) === 'RED-B',
+      `vs ${named(redA.info?.opponents)} with ${named(redA.info?.teammates)}`,
+    );
+
+    await until(() => redA.snapshot !== null, 2000);
+    check(
+      'the 2v2 snapshot carries all four players',
+      redA.snapshot?.players.length === 4,
+      `${redA.snapshot?.players.length ?? 0} players in the snapshot`,
+    );
+
+    for (const client of [redA, redB, cyanA, cyanB, alpha, bravo]) client.ws.close();
+  } finally {
+    await server.close();
+  }
+});
 
 // --- Per-address connection and queue caps (behind a proxy) ---
 await withEnv(
@@ -963,7 +1104,7 @@ await withEnv(
       check(
         'another address can still queue and pair',
         queuedC.errors.length === 0 && queuedC.info !== null,
-        queuedC.info ? `paired as ${queuedC.info.opponent.name}` : 'never matched',
+        queuedC.info ? `paired as ${queuedC.info.opponents[0]?.name}` : 'never matched',
       );
 
       for (const client of [one, two, other]) client.ws.close();

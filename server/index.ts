@@ -37,9 +37,12 @@ interface Session extends RoomPeer {
   queuedAt: number;
   /** Opted in to being paired; reset by every fresh queue join. */
   ready: boolean;
-  /** What this session wants to play. Only `1v1` can be matched today. */
+  /** What this session wants to play; it is only paired with the same format. */
   format: MatchFormat;
 }
+
+/** Players one room holds for each format. */
+const FORMAT_SIZE: Record<MatchFormat, number> = { '1v1': 2, '2v2': 4 };
 
 /** What a load balancer or uptime probe needs to decide the process is healthy. */
 export interface ServerHealth {
@@ -277,21 +280,25 @@ export function startServer(
     broadcastLobby();
   };
 
-  const startRoom = (a: Session, b: Session): void => {
+  const startRoom = (sessions: Session[]): void => {
     const id = randomBytes(4).toString('hex');
     const seed = Number.parseInt(randomBytes(3).toString('hex'), 16);
     // Every duel gets its own arena: destruction is per-match state, so rooms
     // must not share (or reset) each other's craters.
     const room = new Room(id, createSandboxArena(), seed, roomClosed);
     rooms.set(id, room);
-    a.room = room;
-    b.room = room;
-    a.queued = false;
-    b.queued = false;
-    room.join(a, 0);
-    room.join(b, 1);
+    // The first half of the group takes red, the rest cyan: one each in 1v1,
+    // two a side in 2v2.
+    const perTeam = sessions.length / 2;
+    sessions.forEach((session, index) => {
+      session.room = room;
+      session.queued = false;
+      room.join(session, index < perTeam ? 0 : 1);
+    });
     room.start();
-    console.log(`[room ${id}] ${a.name} (red) vs ${b.name} (cyan)`);
+    const red = sessions.slice(0, perTeam).map((session) => session.name).join(' + ');
+    const cyan = sessions.slice(perTeam).map((session) => session.name).join(' + ');
+    console.log(`[room ${id}] ${red} (red) vs ${cyan} (cyan)`);
   };
 
   /** Drops sessions that queued but are no longer connected. */
@@ -303,26 +310,32 @@ export function startServer(
   };
 
   /**
-   * Pairs the first two waiting players who have both opted in, and only with
-   * someone queued for the same format. A session that is queued but not ready
-   * keeps its place without blocking the pair behind it.
+   * The next complete group of ready players, if one is waiting. Formats are
+   * drained independently: a 2v2 group still looking for its fourth must not
+   * hold up a 1v1 pair queued behind it.
+   */
+  const nextGroup = (): Session[] | null => {
+    for (const format of ['1v1', '2v2'] as const) {
+      const waiting = queue.filter((session) => session.ready && session.format === format);
+      if (waiting.length >= FORMAT_SIZE[format]) return waiting.slice(0, FORMAT_SIZE[format]);
+    }
+    return null;
+  };
+
+  /**
+   * Pairs ready groups until none is complete. A session that is queued but not
+   * ready keeps its place without blocking anyone else.
    */
   const pumpQueue = (): void => {
     pruneQueue();
     for (;;) {
-      const first = queue.findIndex((session) => session.ready);
-      if (first < 0) return;
-      const format = queue[first]?.format;
-      const second = queue.findIndex(
-        (session, index) => index > first && session.ready && session.format === format,
-      );
-      if (second < 0) return;
-      const a = queue[first];
-      const b = queue[second];
-      if (!a || !b) return;
-      queue.splice(second, 1);
-      queue.splice(first, 1);
-      startRoom(a, b);
+      const group = nextGroup();
+      if (!group) return;
+      for (const session of group) {
+        const index = queue.indexOf(session);
+        if (index >= 0) queue.splice(index, 1);
+      }
+      startRoom(group);
     }
   };
 
@@ -335,12 +348,6 @@ export function startServer(
       return;
     }
     if (session.room || session.queued) return;
-    if (session.format !== '1v1') {
-      // A room is two peers, so a 2v2 queue would wait for a match that cannot
-      // exist yet: refuse it rather than park the player in silence.
-      session.send({ t: 'error', message: '2V2 online is not available yet - pick 1V1.' });
-      return;
-    }
     pruneQueue();
     if (queue.length >= maxQueue) {
       session.send({ t: 'error', message: 'Queue is full; try again in a moment.' });

@@ -28,7 +28,12 @@ import {
   type CameraShot,
 } from '../shared/camera';
 import { BURIAL_SECONDS } from '../shared/burial';
-import { INTERMISSION_SECONDS, type LobbyPlayer } from '../shared/protocol';
+import {
+  INTERMISSION_SECONDS,
+  type LobbyPlayer,
+  type MatchFormat,
+  type MatchInfo,
+} from '../shared/protocol';
 import { setBurialCue } from './render/burialSequence';
 import { clamp, rightFromYaw } from '../shared/math';
 import type { PlayerState, SimEvent } from '../shared/types';
@@ -112,10 +117,10 @@ let fov = BASE_FOV;
 let wasGrounded = true;
 let botDifficulty: BotDifficulty = 'medium';
 /**
- * Defaults to 1v1, matching the markup: it is the format online can serve, so
- * the first SERVER DUEL press must not need a mode change first.
+ * Defaults to 1v1, matching the markup: the first SERVER DUEL press must queue
+ * without needing a mode change first.
  */
-let practiceFormat: '1v1' | '2v2' = '1v1';
+let practiceFormat: MatchFormat = '1v1';
 /** Corpse we are holding the camera on, and when the burial beat ends. */
 /**
  * Everything the death camera latches, in one object so a reset cannot miss a
@@ -237,7 +242,7 @@ function applyScreen(): void {
   } else if (lobbyState === 'paused') {
     panelTag.textContent = 'PAUSED · CLICK TO RESUME';
   } else {
-    panelTag.textContent = 'ONLINE 1V1 · PRACTICE';
+    panelTag.textContent = 'ONLINE · PRACTICE';
   }
 }
 
@@ -368,6 +373,13 @@ function hideResult(): void {
   show(resultScreen, false);
 }
 
+/** "VS CYAN-A + CYAN-B · WITH RED-B": the line-up the player is dropping into. */
+function matchLabel(info: MatchInfo): string {
+  const facing = `VS ${info.opponents.map((p) => p.name).join(' + ')}`;
+  if (info.teammates.length === 0) return facing;
+  return `${facing} · WITH ${info.teammates.map((p) => p.name).join(' + ')}`;
+}
+
 function showResult(result: { winner: number; rounds: [number, number] }): void {
   const active = transport;
   const me = active ? active.getPlayer(active.localId) : undefined;
@@ -392,7 +404,7 @@ function leaveToLobby(): void {
   queueReady = false;
   applyReady();
   setStatus('READY');
-  if (modeLabel) modeLabel.textContent = 'ONLINE 1V1';
+  if (modeLabel) modeLabel.textContent = 'ONLINE';
   setNet('OFFLINE');
   renderLobby([]);
   applyScreen();
@@ -446,7 +458,7 @@ function cancelSearch(): void {
   applyReady();
   setLobby('lobby');
   setStatus('READY');
-  if (modeLabel) modeLabel.textContent = 'ONLINE 1V1';
+  if (modeLabel) modeLabel.textContent = 'ONLINE';
 }
 
 function callsign(): string {
@@ -466,9 +478,7 @@ function duelEvents(): DuelEvents {
       // with "SEARCHING" (or overwrite an error) after CANCEL was pressed.
       if (lobbyState !== 'searching') return;
       const seconds = Math.floor(waitedMs / 1000);
-      setStatus(
-        queueReady ? `READY · WAITING · ${seconds}S` : `SEARCHING FOR OPPONENT · ${seconds}S`,
-      );
+      setStatus(queueReady ? `READY · WAITING · ${seconds}S` : `SEARCHING FOR MATCH · ${seconds}S`);
     },
     onLobby: (players) => renderLobby(players),
     onMatch: (info) => {
@@ -479,7 +489,7 @@ function duelEvents(): DuelEvents {
       if (info.resumed) {
         // Refresh rejoin: the duel is already running, so go straight into it and
         // ask for the mouse instead of a second DROP IN decision.
-        const line = `RECONNECTED · VS ${info.opponent.name}`;
+        const line = `RECONNECTED · ${matchLabel(info)}`;
         setStatus(line);
         setNet(line);
         hideResult();
@@ -487,12 +497,12 @@ function duelEvents(): DuelEvents {
         setLobby('paused');
         return;
       }
-      setStatus(`MATCH FOUND · VS ${info.opponent.name}`);
+      setStatus(`MATCH FOUND · ${matchLabel(info)}`);
       setLobby('ready');
     },
     onOver: (result) => showResult(result),
-    onOpponent: (state) => {
-      setNet(state === 'left' ? 'OPPONENT LOST · 20S GRACE' : 'OPPONENT RECONNECTED');
+    onOpponent: (state, name) => {
+      setNet(state === 'left' ? `${name} LOST · 20S GRACE` : `${name} RECONNECTED`);
     },
     onError: (message) => setStatus(`ERROR · ${message}`),
   };

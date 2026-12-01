@@ -5,7 +5,7 @@ import type { InputFrame, SimEvent, Snapshot } from './types';
  * simulation itself lives in src/shared and is imported by both sides, so this
  * file only carries what crosses the socket: intent in, state and events out.
  */
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 /** Simulation is fixed at 30 Hz; renders run as fast as the display allows. */
 export const TICK_HZ = 30;
@@ -18,7 +18,7 @@ export const INTERMISSION_SECONDS = 6.8;
 export const RECONNECT_GRACE_MS = 20_000;
 export const MAX_NAME_LENGTH = 12;
 
-/** Formats the lobby understands. Online play is 1v1 until the room takes four. */
+/** Formats the lobby understands. A room holds one duel's worth of players. */
 export type MatchFormat = '1v1' | '2v2';
 
 /**
@@ -39,7 +39,10 @@ export interface MatchInfo {
   roomId: string;
   playerId: string;
   team: number;
-  opponent: { name: string };
+  /** Everyone on the other side: one name in 1v1, two in 2v2. */
+  opponents: { name: string }[];
+  /** Your own side minus you: empty in 1v1, one name in 2v2. */
+  teammates: { name: string }[];
   resumed: boolean;
 }
 
@@ -56,7 +59,7 @@ export type ServerMessage =
   | { t: 'lobby'; players: LobbyPlayer[] }
   | { t: 'match'; info: MatchInfo }
   | { t: 'snapshot'; snapshot: Snapshot; ack: number; events: SimEvent[] }
-  | { t: 'opponent'; state: 'left' | 'back' }
+  | { t: 'opponent'; state: 'left' | 'back'; name: string }
   | {
       t: 'over';
       winner: number;

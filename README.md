@@ -7,10 +7,11 @@ white sandbox arena, hitscan weapons and a slide that actually gets you out of
 trouble. Everything in the game — geometry, textures, models, sounds — is created
 in this repository. Nothing is derived from another game's assets.
 
-**Current state: milestone 2 in progress — online 1v1 two ways: a peer-to-peer
+**Current state: milestone 2 in progress — online duels two ways: a peer-to-peer
 duel that needs no server at all, and the hosted-WebSocket duel for when you have
-one; plus bot practice in 1v1 and 2v2. Every mode is now best of three rounds,
-with one life per round and a camera that stays with your body before spectating.**
+one, which seats 1v1 or 2v2; plus bot practice in both formats. Every mode is
+best of three rounds, with one life per round and a camera that stays with your
+body before spectating.**
 Accounts, unlocks and persistence are still ahead; see the roadmap at the end.
 
 **Play it in the browser: <https://roblox-rivals-copy-bylw1c.freebuff.site/>** — the
@@ -41,13 +42,12 @@ Online works without the server: press **HOST ONLINE**, send the invite it gives
 you to the other player, paste their reply back, and they paste the invite and the
 answer. The host's tab runs the match and the guest plays from it. With
 `npm run server` running, **SERVER DUEL** in two tabs is the hosted version of the
-same duel and needs no code exchange: each tab queues, then presses **READY UP**,
-and the match starts once both tabs are ready. Online is **1v1 for now**: picking
-2V2 and pressing SERVER DUEL is refused with a message until the room can hold
-four players (2V2 stays available for practice). **PRACTICE VS BOTS** starts the offline
+same duel and needs no code exchange: each tab picks a format, queues, then presses
+**READY UP**, and the match starts once the room is full and everyone is ready -
+two players for 1V1, four for 2V2, two a side. **PRACTICE VS BOTS** starts the offline
 match with the same simulation run in the tab. The **1V1 / 2V2** switch above the
-button picks the format: 1v1 is you against KILN, 2v2 adds VEX on your side and
-NULL-7 against you. **EASY / MEDIUM / HARD** beneath it picks the bot tier; MEDIUM
+button picks the format for both: 1v1 is you against KILN, 2v2 adds VEX on your
+side and NULL-7 against you. **EASY / MEDIUM / HARD** beneath it picks the bot tier; MEDIUM
 is the default, HARD is the brain as tuned below.
 
 To serve the built client and the socket from one process:
@@ -158,7 +158,8 @@ scripts/               headless measurement, simulation and network checks
   tells the opponent they are back. A reconnecting client rebases its input
   sequence above the server's last applied frame, otherwise every fresh input
   would look stale and be dropped. If the grace expires, the match is forfeited
-  to the player who stayed.
+  to the side still there; in 2v2 a side only forfeits once both of its players
+  are gone, so one player can hold the line for a teammate.
 - **Match end.** Best of three rounds; the first side to two round wins takes it
   and both clients get the final round score and a result screen. Leaving the
   queue is supported; the room cleans itself up.
@@ -423,15 +424,17 @@ PASS  death and spectate shots keep a readable standoff
                                                 2.47 m closest lens-to-subject over 10680 shots
 ```
 
-`npm run net-smoke` — 49/49 checks pass against the real server. Twenty cover
-the duel with two genuine WebSocket clients: pairing, opposite teams, snapshots,
+`npm run net-smoke` — 57/57 checks pass against the real server. Twenty-three cover
+the duel and the room it runs in: pairing, opposite teams, snapshots,
 authoritative movement, forged damage ignored, nonsense input clamped, malformed
 messages survived, a rocket blast arriving at both clients as an event, a
 reconnecting client being handed the craters it missed, server-computed hits,
-disconnect announced, reconnect resumed with the same player and score, room
+disconnect announced by name, reconnect resumed with the same player and score, room
 still ticking, client sequences rebased above the server ack, one round not
-ending the duel, two round wins ending it with the round score, and an expired
-grace forfeiting to the player who stayed. Sixteen cover the public-facing surface:
+ending the duel, two round wins ending it with the round score, an expired
+grace forfeiting to the side that stayed, a 2v2 room naming both opponents and
+the teammate, one player down not forfeiting their side, and a side with nobody
+left forfeiting. Sixteen cover the public-facing surface:
 `/health` JSON, its `no-store` header and live connection count; the SPA fallback
 and asset content types; five path-traversal attempts that never escape `dist/`;
 per-address connection and queue caps that reject a surplus socket with `1008`
@@ -440,7 +443,7 @@ the cap when `TRUST_PROXY` is off; a peer that never answers a ping being droppe
 while one that does stays connected; and a spawned server that answers `/health`,
 sends a going-away close on `SIGTERM` and exits 0. The last one leaves the queue
 from a waiting client and checks that the slot frees and the next player is not
-paired with it. Four more cover the presence roster: a client sees itself online,
+paired with it. Five more cover the presence roster: a client sees itself online,
 queueing shows it as searching to everyone else, leaving the queue returns it to
 idle, a closed socket drops it from the roster, and a socket that reconnects with
 its token still receives one even though the roster itself did not change. Four
@@ -449,7 +452,10 @@ queued players are not paired until both opt in, one ready player keeps waiting
 with the roster showing it, both ready players are paired, and leaving the queue
 clears readiness. Three more cover what a re-queue must remember and what the
 server may accept: readiness survives a reconnect while queued, the queued format
-reaches the roster, and a 2v2 queue is refused while online 2v2 is unbuilt.
+reaches the roster, and a 2v2 queue is accepted. Five cover 2v2 matchmaking: a
+group waits for its fourth player, a forming 2v2 group does not hold up a ready
+1v1 pair behind it, four ready players share one room two a side, each player is
+told both opponents and their teammate, and the snapshot carries all four.
 
 `npm run typecheck` is clean under `strict` with `noUnusedLocals`, and
 `npm run build` produces `dist/` (`583 kB` JS, `15.0 kB` CSS before gzip).
@@ -559,7 +565,7 @@ shared demo link and bad for a match you meant to finish; the Starter instance
 On a VPS or any container host: `npm ci && npm run build && npm run server`, kept
 alive by systemd or the platform's restart policy, with `TRUST_PROXY=1` if a proxy
 terminates TLS in front of it. A 1 vCPU / 1 GB box is comfortably enough for one
-two-player room with bot practice alongside it.
+duel - up to four players - with bot practice alongside it.
 
 ### Server settings
 
@@ -568,7 +574,7 @@ two-player room with bot practice alongside it.
 | `PORT` | `8080` | Port to listen on, all interfaces |
 | `TRUST_PROXY` | off | Take the client address from `X-Forwarded-For`; set it behind a proxy, leave it off on a bare host |
 | `MAX_CONNECTIONS_PER_IP` | `8` | Live sockets allowed from one address |
-| `MAX_QUEUED_PER_IP` | `2` | Sessions one address may have waiting in the queue |
+| `MAX_QUEUED_PER_IP` | `2` | Sessions one address may have waiting in the queue; four players on one network need `4` or more for 2V2 |
 | `MAX_QUEUE` | `100` | Queue length at which new players are turned away |
 | `HEARTBEAT_MS` | `15000` | Ping interval; a peer that misses one is dropped |
 | `SHUTDOWN_GRACE_MS` | `3000` | How long `SIGTERM` waits for close frames before forcing |
@@ -576,7 +582,7 @@ two-player room with bot practice alongside it.
 `GET /health` (and `/healthz`) answers with JSON, never cached:
 
 ```json
-{"status":"ok","uptimeSec":42,"protocol":4,"connections":2,"sessions":2,"rooms":1,"queued":0}
+{"status":"ok","uptimeSec":42,"protocol":7,"connections":4,"sessions":4,"rooms":1,"queued":0}
 ```
 
 During a shutdown it returns `503` with `"status":"shutting_down"`, so a load
@@ -587,7 +593,8 @@ balancer stops sending new players before the process goes away.
 - Postgres, Prisma and `docker-compose.yml` (next part of milestone 2: accounts,
   persisted inventory and match history)
 - Unlocks, currency and the loadout screen (milestone 4)
-- Online 2v2 / 5v5 (both duel paths are written for a fixed two-player match)
+- Online 5v5, and a peer-to-peer duel beyond 1v1 (the hosted room seats four; the
+  WebRTC host path still runs one guest)
 - A hosted match server: the public build above is static, so its WebSocket duel
   needs the deploy steps run against a live account; peer duels need nothing
   (milestone 5)

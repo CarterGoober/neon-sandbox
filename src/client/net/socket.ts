@@ -26,7 +26,7 @@ export interface DuelEvents {
     rounds: [number, number];
     reason: 'rounds' | 'disconnect';
   }): void;
-  onOpponent?(state: 'left' | 'back'): void;
+  onOpponent?(state: 'left' | 'back', name: string): void;
   onError?(message: string): void;
 }
 
@@ -371,7 +371,7 @@ export class SocketTransport implements Transport {
         this.ingest(message);
         return;
       case 'opponent':
-        this.events.onOpponent?.(message.state);
+        this.events.onOpponent?.(message.state, message.name);
         return;
       case 'over':
         this.events.onOver?.({

@@ -33,10 +33,10 @@ function idleFrame(yaw: number, pitch: number): InputFrame {
 }
 
 /**
- * One authoritative 1v1 match. The room owns the only `Match` instance for the
- * duel: it steps the shared simulation at a fixed 30 Hz from validated inputs,
- * replicates snapshots at 20 Hz, and decides the result. Clients never send
- * positions, damage or hits - only input frames.
+ * One authoritative match, two a side at most. The room owns the only `Match`
+ * instance for the duel: it steps the shared simulation at a fixed 30 Hz from
+ * validated inputs, replicates snapshots at 20 Hz, and decides the result.
+ * Clients never send positions, damage or hits - only input frames.
  */
 export class Room {
   readonly id: string;
@@ -92,7 +92,7 @@ export class Room {
     peer.send({ t: 'match', info: this.infoFor(peer.playerId, true) });
     // A returning client gets the battlefield as it stands, not a fresh map.
     this.sendSnapshot(this.match.arena.destruction.all());
-    this.broadcast({ t: 'opponent', state: 'back' }, peer.playerId);
+    this.broadcast({ t: 'opponent', state: 'back', name: peer.name }, peer.playerId);
   }
 
   disconnect(playerId: string): void {
@@ -102,7 +102,8 @@ export class Room {
     this.inputs.delete(playerId);
     if (player) this.match.setInput(playerId, idleFrame(player.yaw, player.pitch));
     this.absentAt.set(playerId, this.match.now);
-    this.broadcast({ t: 'opponent', state: 'left' }, playerId);
+    // Named, so a 2v2 client can say which of the four went missing.
+    this.broadcast({ t: 'opponent', state: 'left', name: player?.name ?? '—' }, playerId);
   }
 
   /** Validated input from the owning socket. Only the newest frame per tick survives. */
@@ -150,12 +151,16 @@ export class Room {
 
   private infoFor(playerId: string, resumed: boolean): MatchInfo {
     const me = this.match.getPlayer(playerId);
-    const opponent = this.match.players.find((p) => p.id !== playerId);
+    const names = (players: typeof this.match.players): { name: string }[] =>
+      players.map((p) => ({ name: p.name }));
     return {
       roomId: this.id,
       playerId,
       team: me?.team ?? 0,
-      opponent: { name: opponent?.name ?? '—' },
+      opponents: names(this.match.players.filter((p) => p.team !== me?.team)),
+      teammates: names(
+        this.match.players.filter((p) => p.id !== playerId && p.team === me?.team),
+      ),
       resumed,
     };
   }
@@ -183,13 +188,24 @@ export class Room {
     }
   }
 
+  /**
+   * A side forfeits once every one of its players is gone and the last of them
+   * has been gone for the grace window. One player holding a 2v2 line is not a
+   * forfeit, however long their teammate stays away.
+   */
   private expireAbsent(): void {
     const grace = RECONNECT_GRACE_MS / 1000;
-    for (const since of this.absentAt.values()) {
+    const teams = [...new Set(this.match.players.map((p) => p.team))];
+    for (const team of teams) {
+      const members = this.match.players.filter((p) => p.team === team);
+      if (members.length === 0 || members.some((p) => !this.absentAt.has(p.id))) continue;
+      const since = Math.max(...members.map((p) => this.absentAt.get(p.id) ?? 0));
       if (this.match.now - since < grace) continue;
-      const survivor = [...this.peers.keys()].find((id) => !this.absentAt.has(id));
-      const winner = survivor ? (this.match.getPlayer(survivor)?.team ?? -1) : -1;
-      this.finish('disconnect', winner);
+      const survivor = teams.find(
+        (other) =>
+          other !== team && this.match.players.some((p) => p.team === other && this.peers.has(p.id)),
+      );
+      this.finish('disconnect', survivor ?? -1);
       return;
     }
   }
