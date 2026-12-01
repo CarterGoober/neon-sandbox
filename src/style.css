@@ -690,6 +690,7 @@ body.dead-cam #slide-meter {
 #lobby.hidden,
 #play-button.hidden,
 #queue-cancel.hidden,
+#lobby-roster.hidden,
 #result.hidden {
   display: none;
 }
@@ -699,6 +700,52 @@ body.dead-cam #slide-meter {
   min-height: 14px;
   font-size: 10px;
   letter-spacing: 0.2em;
+  color: var(--red-deep);
+}
+
+/* Presence roster: who else is online, and who is already searching. */
+#lobby-roster {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid rgba(18, 16, 20, 0.12);
+  border-radius: 2px;
+  background: rgba(18, 16, 20, 0.03);
+}
+
+#lobby-count {
+  margin: 0 0 6px;
+  font-size: 9px;
+  letter-spacing: 0.24em;
+  color: rgba(18, 16, 20, 0.5);
+}
+
+#lobby-names {
+  display: grid;
+  gap: 3px;
+  max-height: 84px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+#lobby-names li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--ink);
+}
+
+#lobby-names .state {
+  margin-left: auto;
+  font-size: 8px;
+  letter-spacing: 0.2em;
+  color: rgba(18, 16, 20, 0.35);
+}
+
+#lobby-names li.searching .state {
   color: var(--red-deep);
 }
 

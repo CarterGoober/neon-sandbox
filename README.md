@@ -420,7 +420,7 @@ PASS  death and spectate shots keep a readable standoff
                                                 2.47 m closest lens-to-subject over 10680 shots
 ```
 
-`npm run net-smoke` — 37/37 checks pass against the real server. Twenty cover
+`npm run net-smoke` — 41/41 checks pass against the real server. Twenty cover
 the duel with two genuine WebSocket clients: pairing, opposite teams, snapshots,
 authoritative movement, forged damage ignored, nonsense input clamped, malformed
 messages survived, a rocket blast arriving at both clients as an event, a
@@ -437,10 +437,12 @@ the cap when `TRUST_PROXY` is off; a peer that never answers a ping being droppe
 while one that does stays connected; and a spawned server that answers `/health`,
 sends a going-away close on `SIGTERM` and exits 0. The last one leaves the queue
 from a waiting client and checks that the slot frees and the next player is not
-paired with it.
+paired with it. Four more cover the presence roster: a client sees itself online,
+queueing shows it as searching to everyone else, leaving the queue returns it to
+idle, and a closed socket drops it from the roster.
 
 `npm run typecheck` is clean under `strict` with `noUnusedLocals`, and
-`npm run build` produces `dist/` (`548 kB` JS, `12.9 kB` CSS before gzip).
+`npm run build` produces `dist/` (`583 kB` JS, `14.5 kB` CSS before gzip).
 
 ## Deploying
 
@@ -564,7 +566,7 @@ two-player room with bot practice alongside it.
 `GET /health` (and `/healthz`) answers with JSON, never cached:
 
 ```json
-{"status":"ok","uptimeSec":42,"protocol":3,"connections":2,"sessions":2,"rooms":1,"queued":0}
+{"status":"ok","uptimeSec":42,"protocol":4,"connections":2,"sessions":2,"rooms":1,"queued":0}
 ```
 
 During a shutdown it returns `503` with `"status":"shutting_down"`, so a load

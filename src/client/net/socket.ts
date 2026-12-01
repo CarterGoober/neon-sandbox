@@ -6,6 +6,7 @@ import {
   TICK_HZ,
   nextSeq,
   type ClientMessage,
+  type LobbyPlayer,
   type MatchInfo,
   type ServerMessage,
 } from '../../shared/protocol';
@@ -17,6 +18,7 @@ export interface DuelEvents {
   onStatus?(text: string): void;
   onWelcome?(token: string): void;
   onQueue?(waitedMs: number): void;
+  onLobby?(players: LobbyPlayer[]): void;
   onMatch?(info: MatchInfo): void;
   onOver?(result: {
     winner: number;
@@ -321,6 +323,9 @@ export class SocketTransport implements Transport {
         return;
       case 'queue':
         this.events.onQueue?.(message.waitedMs);
+        return;
+      case 'lobby':
+        this.events.onLobby?.(message.players);
         return;
       case 'match':
         this.localId = message.info.playerId;

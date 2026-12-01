@@ -5,7 +5,7 @@ import type { InputFrame, SimEvent, Snapshot } from './types';
  * simulation itself lives in src/shared and is imported by both sides, so this
  * file only carries what crosses the socket: intent in, state and events out.
  */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** Simulation is fixed at 30 Hz; renders run as fast as the display allows. */
 export const TICK_HZ = 30;
@@ -17,6 +17,16 @@ export const ROUNDS_TO_WIN = 2;
 export const INTERMISSION_SECONDS = 6.8;
 export const RECONNECT_GRACE_MS = 20_000;
 export const MAX_NAME_LENGTH = 12;
+
+/**
+ * One line of the lobby roster. Names and status only: no addresses, no tokens,
+ * nothing a player could use to reach anyone else's connection.
+ */
+export interface LobbyPlayer {
+  id: string;
+  name: string;
+  status: 'idle' | 'searching';
+}
 
 export interface MatchInfo {
   roomId: string;
@@ -35,6 +45,7 @@ export type ClientMessage =
 export type ServerMessage =
   | { t: 'welcome'; version: number; token: string; resumed: boolean }
   | { t: 'queue'; waitedMs: number }
+  | { t: 'lobby'; players: LobbyPlayer[] }
   | { t: 'match'; info: MatchInfo }
   | { t: 'snapshot'; snapshot: Snapshot; ack: number; events: SimEvent[] }
   | { t: 'opponent'; state: 'left' | 'back' }

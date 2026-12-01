@@ -28,7 +28,7 @@ import {
   type CameraShot,
 } from '../shared/camera';
 import { BURIAL_SECONDS } from '../shared/burial';
-import { INTERMISSION_SECONDS } from '../shared/protocol';
+import { INTERMISSION_SECONDS, type LobbyPlayer } from '../shared/protocol';
 import { setBurialCue } from './render/burialSequence';
 import { clamp, rightFromYaw } from '../shared/math';
 import type { PlayerState, SimEvent } from '../shared/types';
@@ -90,6 +90,9 @@ const peerHint = document.getElementById('peer-hint');
 const peerNextButton = document.getElementById('peer-next') as HTMLButtonElement | null;
 const modeLabel = document.getElementById('mode-label');
 const netStatus = document.getElementById('net-status');
+const lobbyRoster = document.getElementById('lobby-roster');
+const lobbyCount = document.getElementById('lobby-count');
+const lobbyNames = document.getElementById('lobby-names');
 const audioState = document.getElementById('audio-state');
 const resultTitle = document.getElementById('result-title');
 const resultScore = document.getElementById('result-score');
@@ -162,6 +165,30 @@ function setStatus(text: string): void {
 
 function setNet(text: string): void {
   if (netStatus) netStatus.textContent = text;
+}
+
+/**
+ * Who is in the lobby right now, straight from the server's roster. Only names
+ * and status cross the wire, so this is the whole picture.
+ */
+function renderLobby(players: LobbyPlayer[]): void {
+  if (!lobbyRoster || !lobbyCount || !lobbyNames) return;
+  const searching = players.filter((player) => player.status === 'searching').length;
+  lobbyCount.textContent = `${players.length} ONLINE · ${searching} SEARCHING`;
+  lobbyNames.replaceChildren(
+    ...players.map((player) => {
+      const item = document.createElement('li');
+      item.className = player.status;
+      const name = document.createElement('span');
+      name.textContent = player.name;
+      const state = document.createElement('span');
+      state.className = 'state';
+      state.textContent = player.status === 'searching' ? 'SEARCHING' : 'IDLE';
+      item.append(name, state);
+      return item;
+    }),
+  );
+  show(lobbyRoster, players.length > 0);
 }
 
 function readToken(): string | null {
@@ -335,7 +362,10 @@ function leaveToLobby(): void {
   setStatus('READY');
   if (modeLabel) modeLabel.textContent = 'ONLINE 1V1';
   setNet('OFFLINE');
+  renderLobby([]);
   applyScreen();
+  // Back in the lobby means presence matters again: dial so the roster refills.
+  openLobby();
 }
 
 function startPractice(): void {
@@ -391,9 +421,14 @@ function callsign(): string {
 
 function duelEvents(): DuelEvents {
   return {
-    onStatus: (text) => setNet(text),
+    onStatus: (text) => {
+      setNet(text);
+      // Offline means we know nothing about the roster, so do not show a stale one.
+      if (text === 'OFFLINE') renderLobby([]);
+    },
     onWelcome: (token) => writeToken(token),
     onQueue: (waitedMs) => setStatus(`SEARCHING FOR OPPONENT · ${Math.floor(waitedMs / 1000)}S`),
+    onLobby: (players) => renderLobby(players),
     onMatch: (info) => {
       if (modeLabel) modeLabel.textContent = 'DUEL';
       if (info.resumed) {
@@ -603,22 +638,23 @@ peerNextButton?.addEventListener('click', (event) => {
 });
 
 /**
- * A refresh inside the reconnect grace should land back in the live duel, so the
- * page dials the server as soon as it loads and lets the stored token decide
- * whether there is anything to rejoin.
+ * The lobby is where presence matters, so the page dials as soon as it loads.
+ * With a stored token the dial also finds a live duel to rejoin and keeps
+ * retrying until it hears back; without one it is a single quiet attempt that
+ * only exists to read the roster, so a static build (no `/ws`) just says
+ * OFFLINE instead of redialling a server that is not there.
  */
-function resumeOnLoad(): void {
+function openLobby(): void {
   const token = readToken();
-  if (!token) return;
   const next = new SocketTransport({
     arena,
     name: callsign(),
     token,
-    resume: true,
+    resume: token !== null,
     events: duelEvents(),
   });
   activate(next);
-  setNet('RESTORING SESSION…');
+  setNet(token ? 'RESTORING SESSION…' : 'CONNECTING…');
 }
 
 document.getElementById('play-button')?.addEventListener('click', (event) => {
@@ -899,6 +935,6 @@ window.addEventListener('resize', () => {
   view.renderer.setSize(window.innerWidth, window.innerHeight, false);
 });
 
-resumeOnLoad();
+openLobby();
 applyScreen();
 requestAnimationFrame(frame);

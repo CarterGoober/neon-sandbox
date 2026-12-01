@@ -11,6 +11,7 @@ import {
   PROTOCOL_VERSION,
   parseClientMessage,
   type ClientMessage,
+  type LobbyPlayer,
   type ServerMessage,
 } from '../src/shared/protocol';
 import type { InputFrame } from '../src/shared/types';
@@ -198,6 +199,30 @@ export function startServer(
     queued: queue.filter((session) => !session.room && session.queued).length,
   });
 
+  /** Most roster lines one broadcast will ever carry. */
+  const MAX_LOBBY_ROSTER = 64;
+
+  /**
+   * Pushes who is in the lobby to every live socket. It is derived from session
+   * state rather than tracked separately, so there is nothing to keep in sync:
+   * queued-but-not-in-a-room is searching, everything else in the lobby is idle.
+   */
+  const broadcastLobby = (): void => {
+    const players: LobbyPlayer[] = [];
+    for (const session of byPlayer.values()) {
+      if (!isLive(session) || players.length >= MAX_LOBBY_ROSTER) continue;
+      players.push({
+        id: session.playerId,
+        name: session.name,
+        status: session.queued && !session.room ? 'searching' : 'idle',
+      });
+    }
+    players.sort((a, b) => a.name.localeCompare(b.name));
+    for (const session of byPlayer.values()) {
+      if (isLive(session)) session.send({ t: 'lobby', players });
+    }
+  };
+
   const roomClosed = (room: Room): void => {
     for (const id of room.playerIds()) {
       const session = byPlayer.get(id);
@@ -211,6 +236,9 @@ export function startServer(
     }
     rooms.delete(room.id);
     console.log(`[room ${room.id}] closed (${room.match.score[0]}-${room.match.score[1]})`);
+    // Room end can outlive a session that never reconnected, so the roster has
+    // to be rebuilt after those are forgotten.
+    broadcastLobby();
   };
 
   const startRoom = (a: Session, b: Session): void => {
@@ -411,6 +439,7 @@ export function startServer(
             resumed: session.room !== null,
           });
           if (session.room) session.room.connect(session);
+          broadcastLobby();
           return;
         }
 
@@ -422,6 +451,7 @@ export function startServer(
           token: session.token,
           resumed: false,
         });
+        broadcastLobby();
         return;
       }
 
@@ -436,9 +466,12 @@ export function startServer(
           // player typed a callsign before queueing.
           session.name = cleanName(message.name ?? session.name);
           joinQueue(session);
+          // Also covers a callsign that changed on the way into the queue.
+          broadcastLobby();
           break;
         case 'leave':
           leaveQueue(session);
+          broadcastLobby();
           break;
         case 'input': {
           if (!session.room) return;
@@ -468,6 +501,7 @@ export function startServer(
         byToken.delete(session.token);
         byPlayer.delete(session.playerId);
       }
+      broadcastLobby();
     });
 
     ws.on('error', () => {

@@ -14,6 +14,7 @@ import {
   TICK_HZ,
   nextSeq,
   type ClientMessage,
+  type LobbyPlayer,
   type MatchInfo,
   type ServerMessage,
 } from '../src/shared/protocol';
@@ -70,12 +71,20 @@ interface TestClient {
   events: SimEvent[];
   opponent: 'left' | 'back' | null;
   errors: string[];
+  /** Last roster broadcast received, if any. */
+  lobby: LobbyPlayer[] | null;
   seq: number;
   /** Dead cells as sent with a resume snapshot, if one has arrived. */
   destroyed: number[] | null;
 }
 
-function connect(port: number, name: string, token?: string, ip?: string): Promise<TestClient> {
+function connect(
+  port: number,
+  name: string,
+  token?: string,
+  ip?: string,
+  options: { queue?: boolean } = {},
+): Promise<TestClient> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(
       `ws://127.0.0.1:${port}/ws`,
@@ -91,6 +100,7 @@ function connect(port: number, name: string, token?: string, ip?: string): Promi
       events: [],
       opponent: null,
       errors: [],
+      lobby: null,
       seq: 0,
       destroyed: null,
     };
@@ -113,7 +123,11 @@ function connect(port: number, name: string, token?: string, ip?: string): Promi
           client.token = message.token;
           if (!welcomed) {
             welcomed = true;
-            ws.send(JSON.stringify({ t: 'queue' } satisfies ClientMessage));
+            // A watcher only says hello, so it can observe the roster without
+            // being paired into a duel.
+            if (options.queue !== false) {
+              ws.send(JSON.stringify({ t: 'queue' } satisfies ClientMessage));
+            }
             resolve(client);
           }
           break;
@@ -129,6 +143,9 @@ function connect(port: number, name: string, token?: string, ip?: string): Promi
           break;
         case 'opponent':
           client.opponent = message.state;
+          break;
+        case 'lobby':
+          client.lobby = message.players;
           break;
         case 'error':
           client.errors.push(message.message);
@@ -652,6 +669,63 @@ function freePort(): Promise<number> {
     );
     waiter.ws.close();
     partner.ws.close();
+  } finally {
+    await server.close();
+  }
+}
+
+// --- Presence roster: who is online and who is waiting ---
+{
+  const server = await startServer(0);
+  try {
+    const watcher = await connect(server.port, 'WATCHER', undefined, undefined, { queue: false });
+    const sawSelf = await until(() => (watcher.lobby?.length ?? 0) === 1, 3000);
+    const self = watcher.lobby?.[0];
+    check(
+      'a connected client sees itself in the lobby roster',
+      sawSelf && self?.name === 'WATCHER' && self?.status === 'idle',
+      `${watcher.lobby?.length ?? 0} online, self ${self?.name ?? 'absent'} ${self?.status ?? ''}`,
+    );
+
+    const seeker = await connect(server.port, 'SEEKER', undefined, undefined, { queue: false });
+    send(seeker, { t: 'queue', name: 'SEEKER' });
+    const searchingForOthers = await until(
+      () => (watcher.lobby ?? []).some((p) => p.name === 'SEEKER' && p.status === 'searching'),
+      3000,
+    );
+    check(
+      'queueing shows up in the roster for everyone else',
+      searchingForOthers && (watcher.lobby?.length ?? 0) === 2,
+      `${watcher.lobby?.length ?? 0} online, SEEKER ${
+        (watcher.lobby ?? []).find((p) => p.name === 'SEEKER')?.status ?? 'missing'
+      }`,
+    );
+
+    send(seeker, { t: 'leave' });
+    const backToIdle = await until(
+      () => (watcher.lobby ?? []).some((p) => p.name === 'SEEKER' && p.status === 'idle'),
+      3000,
+    );
+    check(
+      'leaving the queue returns the roster entry to idle',
+      backToIdle,
+      `SEEKER ${(watcher.lobby ?? []).find((p) => p.name === 'SEEKER')?.status ?? 'missing'}`,
+    );
+
+    seeker.ws.close();
+    const leftRoster = await until(
+      () =>
+        (watcher.lobby?.length ?? 0) === 1 &&
+        !(watcher.lobby ?? []).some((p) => p.name === 'SEEKER'),
+      3000,
+    );
+    check(
+      'a closed socket leaves the roster',
+      leftRoster,
+      `${watcher.lobby?.length ?? 0} online after the drop`,
+    );
+
+    watcher.ws.close();
   } finally {
     await server.close();
   }
