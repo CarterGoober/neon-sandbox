@@ -17,7 +17,8 @@
     "difficulty-bench": "tsx scripts/difficulty-bench.ts",
     "smoke": "tsx scripts/smoke-sim.ts",
     "peer-smoke": "tsx scripts/peer-smoke.ts",
-    "net-smoke": "tsx scripts/net-smoke.ts"
+    "net-smoke": "tsx scripts/net-smoke.ts",
+    "prod-smoke": "tsx scripts/prod-smoke.ts"
   },
   "dependencies": {
     "three": "0.164.0",

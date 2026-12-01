@@ -69,6 +69,7 @@ npm run server     # http://localhost:8080, PORT=<port> to override
 | `npm run smoke` | Headless combat/bot/cover checks against the shared sim |
 | `npm run peer-smoke` | Headless host/guest peer duel over an in-memory link |
 | `npm run net-smoke` | Headless two-client network checks against the real server |
+| `npm run prod-smoke` | Production-host checks: built client served, health headers, proxy buckets, SIGTERM drain (build first) |
 
 No environment variables are required for local play. The dev server proxies
 `/ws` to `ws://127.0.0.1:8080`; set `GAME_SERVER` to point it somewhere else. The
@@ -461,6 +462,15 @@ four ready players share one room two a side, each player is told both opponents
 and their teammate, the snapshot carries all four, and both teammates on a side
 start on different spawn pads.
 
+`npm run prod-smoke` — 14/14 checks pass against the hosting path: one process
+started as a host starts it (`NODE_ENV=production`, built `dist/`, `TRUST_PROXY`
+on) serving the shell, its hashed js and css with their content types and
+immutable cache, a deep link falling back to the shell uncached, five traversal
+attempts staying inside `dist/`, `/health` including a `HEAD` probe, forwarded
+addresses landing in separate per-address buckets, two ready clients paired into
+one live duel over that same port with an authoritative body moving, and a
+`SIGTERM` that closes clients with `1001` before the process exits 0.
+
 `npm run typecheck` is clean under `strict` with `noUnusedLocals`, and
 `npm run build` produces `dist/` (`583 kB` JS, `15.0 kB` CSS before gzip).
 
@@ -486,8 +496,12 @@ so a duel is never cut off mid-match.
    `fly apps create <name>`.
 3. `fly deploy`, then `fly open` — the game is at `https://<app>.fly.dev`.
 
-The server runs TypeScript directly through `tsx`, which is a dev dependency, so
-the runtime stage installs it too with a plain `npm ci`.
+The server runs TypeScript directly through `tsx`, which is a **dev** dependency,
+so the runtime stage installs dev dependencies too. It has to ask for them
+(`npm ci --include=dev`): `NODE_ENV=production` makes npm omit dev dependencies,
+and the container would otherwise exit on startup with `Cannot find module 'tsx'`.
+For the same reason, run `npm ci` on a machine you are hosting from without
+`NODE_ENV=production` in the environment.
 
 The container starts node itself rather than going through `npm run`: npm, as
 PID 1, does not pass the stop signal on to its child, so `fly deploy` would
@@ -571,6 +585,38 @@ alive by systemd or the platform's restart policy, with `TRUST_PROXY=1` if a pro
 terminates TLS in front of it. A 1 vCPU / 1 GB box is comfortably enough for one
 duel - up to four players - with bot practice alongside it.
 
+### A spare machine on your network
+
+One process is the whole host, so a laptop on the same network is enough for a
+few players:
+
+1. Install Node 22 or newer and check it: `node -v`.
+2. In the repository: `npm ci && npm run build`. Leave `NODE_ENV=production` out
+   of the environment for this step - see the container note above; if it is
+   already exported, use `npm ci --include=dev`.
+3. Start it: `npm run server`. It serves `dist/` and `/ws` on `:8080` for every
+   interface; `PORT=9000 npm run server` if that port is taken.
+4. Check it before inviting anyone: `curl -s localhost:8080/health` prints
+   `{"status":"ok",...,"protocol":8,...}`. Then open `http://<laptop-ip>:8080/`
+   from another machine - the panel, **WALK AROUND**, the queue pads and
+   **SERVER DUEL** all run against that process.
+5. Keep it up across logins with a systemd unit (`Restart=always`) or, for an
+   evening, `tmux`/`screen`. The laptop's firewall has to allow inbound 8080.
+
+Leave **`TRUST_PROXY` off** when players reach the laptop directly: the
+per-address caps then use the socket's real address. Set `TRUST_PROXY=1` only
+when something rewrites the address in front of it (nginx, Caddy, a Cloudflare
+tunnel) - otherwise any client can dodge the caps by sending its own
+`X-Forwarded-For`.
+
+Over the internet, `cloudflared tunnel --url http://localhost:8080` gives an
+https URL and a `wss` socket without opening a port; run the server with
+`TRUST_PROXY=1` in that case. The client picks `ws` or `wss` from the page's own
+scheme, so https pages cannot fall back to an insecure socket.
+
+Matchmaking lives in memory: restarting the process ends every live duel, empties
+the queue and forgets the resume tokens.
+
 ### Server settings
 
 | Variable | Default | Meaning |
@@ -586,7 +632,7 @@ duel - up to four players - with bot practice alongside it.
 `GET /health` (and `/healthz`) answers with JSON, never cached:
 
 ```json
-{"status":"ok","uptimeSec":42,"protocol":7,"connections":4,"sessions":4,"rooms":1,"queued":0}
+{"status":"ok","uptimeSec":42,"protocol":8,"connections":4,"sessions":4,"rooms":1,"queued":0}
 ```
 
 During a shutdown it returns `503` with `"status":"shutting_down"`, so a load
