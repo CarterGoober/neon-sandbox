@@ -197,6 +197,11 @@ export class SocketTransport implements Transport {
     this.send({ t: 'queue', name: this.name });
   }
 
+  /** True while the socket is open, so the page can decide whether to keep it. */
+  get connected(): boolean {
+    return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  }
+
   /**
    * Leave matchmaking without closing the socket: the session, and the token a
    * refresh would use to resume, stay put - the player is just done waiting.

@@ -735,6 +735,18 @@ body.dead-cam #slide-meter {
   gap: 8px;
 }
 
+/* While searching, the mode controls step aside so cancel is the only action. */
+#lobby.searching .callsign,
+#lobby.searching #format,
+#lobby.searching #difficulty,
+#lobby.searching .lobby-actions {
+  display: none;
+}
+
+#lobby.searching #queue-cancel-row {
+  display: grid;
+}
+
 #difficulty,
 #format {
   display: grid;

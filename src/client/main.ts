@@ -183,6 +183,7 @@ function writeToken(token: string): void {
 function applyScreen(): void {
   if (!startScreen) return;
   startScreen.classList.toggle('hidden', input.isLocked || showingResult);
+  lobbyBox?.classList.toggle('searching', lobbyState === 'searching');
   show(lobbyBox, lobbyState === 'lobby' || lobbyState === 'searching');
   show(queueCancelButton, lobbyState === 'searching');
   show(playButton, lobbyState === 'ready' || lobbyState === 'paused');
@@ -376,7 +377,17 @@ function cancelSearch(): void {
     leaveToLobby();
     return;
   }
-  transport.cancelQueue();
+  const socket = transport;
+  const wasConnected = socket.connected;
+  socket.cancelQueue();
+  if (!wasConnected) {
+    // Nothing live to keep: drop the retry loop instead of letting the chip
+    // flicker between reconnecting and lost while nobody is queued. The token
+    // stays in sessionStorage, so the next SERVER DUEL dials a fresh socket.
+    socket.dispose();
+    transport = null;
+    setNet('OFFLINE');
+  }
   setLobby('lobby');
   setStatus('READY');
   if (modeLabel) modeLabel.textContent = 'ONLINE 1V1';
