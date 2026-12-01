@@ -73,6 +73,7 @@ const lobbyStatus = document.getElementById('lobby-status');
 const panelTag = startScreen?.querySelector('.tag') as HTMLElement | null;
 const playButton = document.getElementById('play-button') as HTMLButtonElement | null;
 const quickMatchButton = document.getElementById('quick-match') as HTMLButtonElement | null;
+const queueCancelButton = document.getElementById('queue-cancel') as HTMLButtonElement | null;
 const practiceButton = document.getElementById('practice') as HTMLButtonElement | null;
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('#difficulty button[data-difficulty]'),
@@ -183,6 +184,7 @@ function applyScreen(): void {
   if (!startScreen) return;
   startScreen.classList.toggle('hidden', input.isLocked || showingResult);
   show(lobbyBox, lobbyState === 'lobby' || lobbyState === 'searching');
+  show(queueCancelButton, lobbyState === 'searching');
   show(playButton, lobbyState === 'ready' || lobbyState === 'paused');
   if (playButton) playButton.textContent = lobbyState === 'paused' ? 'RESUME' : 'DROP IN';
 
@@ -363,6 +365,21 @@ function startPractice(): void {
   seedAim();
   audio.ensure();
   input.requestLock();
+}
+
+/**
+ * Back out of matchmaking. The socket stays open so the resume token survives,
+ * the server just stops looking for an opponent for this session.
+ */
+function cancelSearch(): void {
+  if (!(transport instanceof SocketTransport)) {
+    leaveToLobby();
+    return;
+  }
+  transport.cancelQueue();
+  setLobby('lobby');
+  setStatus('READY');
+  if (modeLabel) modeLabel.textContent = 'ONLINE 1V1';
 }
 
 function callsign(): string {
@@ -605,6 +622,11 @@ document.getElementById('play-button')?.addEventListener('click', (event) => {
 quickMatchButton?.addEventListener('click', (event) => {
   event.stopPropagation();
   startDuel();
+});
+
+queueCancelButton?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  cancelSearch();
 });
 
 practiceButton?.addEventListener('click', (event) => {

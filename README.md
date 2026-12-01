@@ -420,7 +420,7 @@ PASS  death and spectate shots keep a readable standoff
                                                 2.47 m closest lens-to-subject over 10680 shots
 ```
 
-`npm run net-smoke` — 36/36 checks pass against the real server. Twenty cover
+`npm run net-smoke` — 37/37 checks pass against the real server. Twenty cover
 the duel with two genuine WebSocket clients: pairing, opposite teams, snapshots,
 authoritative movement, forged damage ignored, nonsense input clamped, malformed
 messages survived, a rocket blast arriving at both clients as an event, a
@@ -435,7 +435,9 @@ per-address connection and queue caps that reject a surplus socket with `1008`
 while another address still gets in; a spoofed `X-Forwarded-For` that cannot lift
 the cap when `TRUST_PROXY` is off; a peer that never answers a ping being dropped
 while one that does stays connected; and a spawned server that answers `/health`,
-sends a going-away close on `SIGTERM` and exits 0.
+sends a going-away close on `SIGTERM` and exits 0. The last one leaves the queue
+from a waiting client and checks that the slot frees and the next player is not
+paired with it.
 
 `npm run typecheck` is clean under `strict` with `noUnusedLocals`, and
 `npm run build` produces `dist/` (`548 kB` JS, `12.9 kB` CSS before gzip).

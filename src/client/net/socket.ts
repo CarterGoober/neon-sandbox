@@ -197,6 +197,15 @@ export class SocketTransport implements Transport {
     this.send({ t: 'queue', name: this.name });
   }
 
+  /**
+   * Leave matchmaking without closing the socket: the session, and the token a
+   * refresh would use to resume, stay put - the player is just done waiting.
+   */
+  cancelQueue(): void {
+    this.wantQueue = false;
+    this.send({ t: 'leave' });
+  }
+
   dispose(): void {
     this.disposed = true;
     if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);

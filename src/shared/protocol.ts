@@ -29,6 +29,7 @@ export interface MatchInfo {
 export type ClientMessage =
   | { t: 'hello'; name: string; token?: string }
   | { t: 'queue'; name?: string }
+  | { t: 'leave' }
   | { t: 'input'; frame: InputFrame };
 
 export type ServerMessage =
@@ -69,6 +70,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   switch (t) {
     case 'hello':
     case 'queue':
+    case 'leave':
     case 'input':
       return value as ClientMessage;
     default:

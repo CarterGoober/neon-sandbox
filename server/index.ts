@@ -272,6 +272,19 @@ export function startServer(
     pumpQueue();
   };
 
+  /**
+   * Takes a session out of matchmaking. A session already inside a room is left
+   * alone: the duel owns it now, and leaving mid-match is a disconnect, not a
+   * queue change.
+   */
+  const leaveQueue = (session: Session): void => {
+    if (!session.queued || session.room) return;
+    session.queued = false;
+    const index = queue.indexOf(session);
+    if (index >= 0) queue.splice(index, 1);
+    console.log(`[queue] ${session.name} left`);
+  };
+
   const headers = (contentType: string, cache: string): Record<string, string> => ({
     'content-type': contentType,
     'cache-control': cache,
@@ -423,6 +436,9 @@ export function startServer(
           // player typed a callsign before queueing.
           session.name = cleanName(message.name ?? session.name);
           joinQueue(session);
+          break;
+        case 'leave':
+          leaveQueue(session);
           break;
         case 'input': {
           if (!session.room) return;

@@ -625,6 +625,38 @@ function freePort(): Promise<number> {
   }
 }
 
+// --- Leaving the queue frees the slot ---
+{
+  const server = await startServer(0);
+  try {
+    const waiter = await connect(server.port, 'LEAVER');
+    const queuedNow = async (): Promise<number> => {
+      const body = JSON.parse((await rawGet(server.port, '/health')).body) as { queued?: number };
+      return body.queued ?? 0;
+    };
+    let before = 0;
+    for (let i = 0; i < 40 && before !== 1; i++) {
+      before = await queuedNow();
+      if (before !== 1) await wait(50);
+    }
+    send(waiter, { t: 'leave' });
+    await wait(200);
+    const after = await queuedNow();
+    // The next player to queue must not be paired with the one who left.
+    const partner = await connect(server.port, 'PARTNER');
+    await wait(700);
+    check(
+      'leaving the queue frees the slot',
+      before === 1 && after === 0 && partner.info === null,
+      `queued ${before} -> ${after}, partner ${partner.info ? 'matched' : 'still waiting'}`,
+    );
+    waiter.ws.close();
+    partner.ws.close();
+  } finally {
+    await server.close();
+  }
+}
+
 // --- Per-address connection and queue caps (behind a proxy) ---
 await withEnv(
   {

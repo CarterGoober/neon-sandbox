@@ -689,6 +689,7 @@ body.dead-cam #slide-meter {
 
 #lobby.hidden,
 #play-button.hidden,
+#queue-cancel.hidden,
 #result.hidden {
   display: none;
 }
