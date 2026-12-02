@@ -3,7 +3,7 @@ import type { BotDifficulty } from '../../shared/bots';
 import { Match, TICK_RATE } from '../../shared/match';
 import type { InputFrame, PlayerState, SimEvent, Snapshot } from '../../shared/types';
 import { bracketSnapshots, interpolatePlayer } from './interpolation';
-import type { Transport } from './transport';
+import type { MatchResult, Transport } from './transport';
 
 export interface LocalTransportOptions {
   id: string;
@@ -14,7 +14,7 @@ export interface LocalTransportOptions {
   difficulty?: BotDifficulty;
   /** Practice restarts a lost round quickly instead of waiting the full 6 s. */
   intermissionSeconds?: number;
-  onOver?(result: { winner: number; rounds: [number, number] }): void;
+  onOver?(result: MatchResult): void;
 }
 
 /**
@@ -28,7 +28,7 @@ export class LocalTransport implements Transport {
   readonly inWarmup = false;
 
   private readonly match: Match;
-  private readonly onOver?: (result: { winner: number; rounds: [number, number] }) => void;
+  private readonly onOver?: (result: MatchResult) => void;
   private accumulator = 0;
   private snapshots: Snapshot[] = [];
   private finished = false;
@@ -101,7 +101,8 @@ export class LocalTransport implements Transport {
     if (this.match.phase === 'over' && !this.finished) {
       this.finished = true;
       const [red, cyan] = this.match.roundWins;
-      this.onOver?.({ winner: red === cyan ? -1 : red > cyan ? 0 : 1, rounds: [red, cyan] });
+      // Practice only ever ends on rounds: the bots never drop out.
+      this.onOver?.({ winner: red === cyan ? -1 : red > cyan ? 0 : 1, rounds: [red, cyan], reason: 'rounds' });
     }
   }
 

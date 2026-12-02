@@ -13,7 +13,7 @@ import {
 } from '../../shared/protocol';
 import type { InputFrame, PlayerState, SimEvent, Snapshot, Vec3 } from '../../shared/types';
 import { bracketSnapshots, clonePlayerState, interpolatePlayer } from './interpolation';
-import type { Transport } from './transport';
+import type { MatchResult, Transport } from './transport';
 
 export interface DuelEvents {
   onStatus?(text: string): void;
@@ -21,11 +21,7 @@ export interface DuelEvents {
   onQueue?(waitedMs: number): void;
   onLobby?(players: LobbyPlayer[]): void;
   onMatch?(info: MatchInfo): void;
-  onOver?(result: {
-    winner: number;
-    rounds: [number, number];
-    reason: 'rounds' | 'disconnect';
-  }): void;
+  onOver?(result: MatchResult): void;
   onOpponent?(state: 'left' | 'back', name: string): void;
   onError?(message: string): void;
 }

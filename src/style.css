@@ -769,6 +769,73 @@ body.in-hub #hud {
   display: none;
 }
 
+/*
+ * The armoury board. Like the pad prompt it sits outside #hud, because it is the
+ * hub that has to show it; it appears while the body stands at the racks.
+ */
+#armoury {
+  position: fixed;
+  top: 50%;
+  right: 28px;
+  z-index: 4;
+  width: 236px;
+  padding: 15px 18px 14px;
+  transform: translateY(-50%);
+  background: rgba(14, 12, 16, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-left: 2px solid var(--cyan);
+  color: #f4f1e8;
+  pointer-events: none;
+  user-select: none;
+}
+
+#armoury.hidden {
+  display: none;
+}
+
+#armoury .tag {
+  margin: 0 0 6px;
+  font-size: 9px;
+  letter-spacing: 0.3em;
+  color: rgba(244, 241, 232, 0.42);
+}
+
+#armoury-head {
+  margin: 0 0 10px;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  line-height: 1.5;
+  color: var(--cyan);
+}
+
+#armoury ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#armoury li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+}
+
+#armoury li.locked {
+  color: rgba(244, 241, 232, 0.45);
+}
+
+#armoury li.owned .price {
+  color: var(--cyan);
+}
+
+#armoury li.locked .price {
+  color: var(--red);
+}
+
 
 /* Wide: the card sits left and your character stands beside it. */
 @media (min-width: 900px) {

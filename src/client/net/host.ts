@@ -3,14 +3,14 @@ import { Match, TICK_RATE } from '../../shared/match';
 import type { InputFrame, PlayerState, SimEvent, Snapshot } from '../../shared/types';
 import { bracketSnapshots, interpolatePlayer } from './interpolation';
 import { sanitiseFrame, type Link } from './link';
-import type { Transport } from './transport';
+import type { MatchResult, Transport } from './transport';
 
 export interface HostOptions {
   arena: Arena;
   name: string;
   opponent: string;
   link: Link;
-  onOver?(result: { winner: number; rounds: [number, number] }): void;
+  onOver?(result: MatchResult): void;
   onStatus?(text: string): void;
 }
 
@@ -176,6 +176,6 @@ export class HostTransport implements Transport {
             ? 0
             : 1;
     this.link.send({ t: 'over', winner, rounds, reason });
-    this.options.onOver?.({ winner, rounds });
+    this.options.onOver?.({ winner, rounds, reason });
   }
 }

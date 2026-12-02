@@ -582,6 +582,7 @@ export function startServer(
         }
         case 'loadout':
           // The match validates the pick and the phase; the lobby has no loadout.
+          // Wins live in the browser, so the server cannot check what is earned.
           if (session.room) session.room.match.setLoadout(session.playerId, message.loadout);
           break;
         default:

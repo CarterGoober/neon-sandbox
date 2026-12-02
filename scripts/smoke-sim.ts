@@ -30,6 +30,8 @@ import { Destruction } from '../src/shared/destruction';
 import { GUN_LADDER, isUnlocked, nextGun, nextUnlock } from '../src/shared/unlocks';
 import { PLAYER_LOADOUT, WEAPONS } from '../src/shared/weapons';
 import { banksWin } from '../src/client/profile';
+import { ARMOURY, armouryAt, armouryBoard } from '../src/shared/armoury';
+import { QUEUE_STATIONS } from '../src/shared/stations';
 import type { Arena } from '../src/shared/arena';
 import type { Aabb, HitZone, InputFrame, PlayerState, Vec3 } from '../src/shared/types';
 
@@ -1052,9 +1054,12 @@ function input(partial: Partial<InputFrame>): InputFrame {
     `0 wins: ${fresh.join(' + ')}`,
   );
   check(
-    'only a won duel banks a win, never a practice win',
-    banksWin(true, false) && !banksWin(true, true) && !banksWin(false, false),
-    `won duel ${banksWin(true, false)}, won practice ${banksWin(true, true)}, lost duel ${banksWin(false, false)}`,
+    'only a won duel banks a win, never practice or a walkover',
+    banksWin(true, false) &&
+      !banksWin(true, true) &&
+      !banksWin(true, false, 'disconnect') &&
+      !banksWin(false, false),
+    `duel ${banksWin(true, false)}, practice ${banksWin(true, true)}, walkover ${banksWin(true, false, 'disconnect')}, loss ${banksWin(false, false)}`,
   );
   check(
     'enough wins put every gun in the cycle',
@@ -1221,6 +1226,54 @@ function input(partial: Partial<InputFrame>): InputFrame {
       `${headDamage} head damage (listed ${wanted}), killed: ${killed}`,
     );
   }
+}
+
+// --- Scenario I5: the hub armoury shows the ladder before it is earned ---
+{
+  const arena = createSandboxArena();
+  const board = armouryBoard(0);
+
+  check(
+    'the armoury lists every gun and what it costs',
+    board.rows.length === GUN_LADDER.length &&
+      board.rows.filter((row) => row.detail === 'STARTING').length === 3 &&
+      board.rows.find((row) => row.id === 'smg')?.detail === '3 MORE WINS' &&
+      board.rows.find((row) => row.id === 'dmr')?.detail === '8 MORE WINS' &&
+      board.rows.find((row) => row.id === 'minigun')?.detail === '15 MORE WINS',
+    board.rows.map((row) => `${row.name}: ${row.detail}`).join(' · '),
+  );
+
+  check(
+    'a won gun reads OWNED and the headline names the next one',
+    armouryBoard(3).rows.find((row) => row.id === 'smg')?.owned === true &&
+      armouryBoard(3).rows.find((row) => row.id === 'smg')?.detail === 'OWNED' &&
+      armouryBoard(3).rows.find((row) => row.id === 'dmr')?.detail === '5 MORE WINS' &&
+      armouryBoard(3).headline.includes('LONGSHOT AT 8') &&
+      armouryBoard(15).rows.every((row) => row.owned) &&
+      armouryBoard(15).headline.includes('EVERY GUN EARNED'),
+    `${armouryBoard(3).headline} / ${armouryBoard(15).headline}`,
+  );
+
+  // A place, not a menu: standing there is a ground-plane test like the pads,
+  // and the racks have to be on open floor and off the wall rather than in it.
+  const racksClear = !arena.solids.some((solid) =>
+    pointInAabb({ x: ARMOURY.rack.x, y: ARMOURY.rack.height, z: ARMOURY.pos.z }, solid),
+  );
+  check(
+    'the armoury has its own floor, clear of the queue pads and the walls',
+    armouryAt(ARMOURY.pos) &&
+      !armouryAt({ x: ARMOURY.pos.x + ARMOURY.radius + 0.2, y: 0, z: ARMOURY.pos.z }) &&
+      QUEUE_STATIONS.every(
+        (pad) =>
+          Math.hypot(pad.pos.x - ARMOURY.pos.x, pad.pos.z - ARMOURY.pos.z) >
+          pad.radius + ARMOURY.radius,
+      ) &&
+      !arena.solids.some((solid) =>
+        pointInAabb({ x: ARMOURY.pos.x, y: 1, z: ARMOURY.pos.z }, solid),
+      ) &&
+      racksClear,
+    `stand ${ARMOURY.pos.x}, ${ARMOURY.pos.z}; racks clear: ${racksClear}`,
+  );
 }
 
 // --- Scenario J: destructible world and the bazooka ---

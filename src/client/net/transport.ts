@@ -3,6 +3,16 @@ import type { InputFrame, PlayerState, SimEvent, Snapshot } from '../../shared/t
 export type Mode = 'practice' | 'duel';
 
 /**
+ * How a match ended. `disconnect` means a side dropped and the win was handed
+ * over, which is not a win anybody earned.
+ */
+export interface MatchResult {
+  winner: number;
+  rounds: [number, number];
+  reason: 'rounds' | 'disconnect';
+}
+
+/**
  * What the renderer and HUD need from a match, regardless of who is running the
  * simulation. `LocalTransport` runs the shared Match in this tab; `SocketTransport`
  * sends input to the authoritative server and predicts the local player.

@@ -18,12 +18,17 @@ export function readWins(): number {
 }
 
 /**
- * Only a won match banks a win, and only a real one: practice runs on this tab
- * alone against bots, and easy bots fall over in seconds, so bot wins must not
- * buy the ladder. The result card says so when a practice match is won.
+ * Only a won match banks a win, and only a real one. Practice runs on this tab
+ * alone and easy bots fall over in seconds, so bot wins must not buy the ladder;
+ * and a walkover (the other side dropped) is not a match anybody won. The result
+ * card says so when a practice match is won.
  */
-export function banksWin(won: boolean, practice: boolean): boolean {
-  return won && !practice;
+export function banksWin(
+  won: boolean,
+  practice: boolean,
+  reason: 'rounds' | 'disconnect' = 'rounds',
+): boolean {
+  return won && !practice && reason !== 'disconnect';
 }
 
 /** Bank a won match. Returns the new total, which may open a gun. */

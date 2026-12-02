@@ -5,13 +5,13 @@ import { add, length, scale, sub, v3 } from '../../shared/math';
 import type { InputFrame, PlayerState, SimEvent, Snapshot, Vec3 } from '../../shared/types';
 import { bracketSnapshots, clonePlayerState, interpolatePlayer } from './interpolation';
 import type { Link } from './link';
-import type { Transport } from './transport';
+import type { MatchResult, Transport } from './transport';
 
 export interface GuestOptions {
   arena: Arena;
   name: string;
   link: Link;
-  onOver?(result: { winner: number; rounds: [number, number] }): void;
+  onOver?(result: MatchResult): void;
   onStatus?(text: string): void;
 }
 
@@ -63,7 +63,7 @@ export class GuestTransport implements Transport {
       }
       if (message.t === 'over') {
         this.finished = true;
-        this.options.onOver?.({ winner: message.winner, rounds: message.rounds });
+        this.options.onOver?.({ winner: message.winner, rounds: message.rounds, reason: message.reason });
         return;
       }
       if (message.t === 'bye') this.loseConnection();
@@ -181,7 +181,12 @@ export class GuestTransport implements Transport {
     if (this.finished) return;
     this.finished = true;
     const [red, cyan] = this.latest().roundWins;
-    this.options.onOver?.({ winner: red === cyan ? -1 : red > cyan ? 0 : 1, rounds: [red, cyan] });
+    // The board stands, but nobody won this one: `reason` keeps it off the ladder.
+    this.options.onOver?.({
+      winner: red === cyan ? -1 : red > cyan ? 0 : 1,
+      rounds: [red, cyan],
+      reason: 'disconnect',
+    });
     this.options.onStatus?.('OPPONENT LEFT');
   }
 
@@ -202,7 +207,12 @@ export class GuestTransport implements Transport {
     if (snapshot.phase === 'over') {
       this.finished = true;
       const [red, cyan] = snapshot.roundWins;
-      this.options.onOver?.({ winner: red === cyan ? -1 : red > cyan ? 0 : 1, rounds: [red, cyan] });
+      // A snapshot only reaches 'over' by playing the rounds out.
+      this.options.onOver?.({
+        winner: red === cyan ? -1 : red > cyan ? 0 : 1,
+        rounds: [red, cyan],
+        reason: 'rounds',
+      });
     }
   }
 

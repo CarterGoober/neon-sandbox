@@ -12,7 +12,9 @@ duel that needs no server at all, and the hosted-WebSocket duel for when you hav
 one, which seats 1v1 or 2v2; plus bot practice in both formats. Every mode is
 best of three rounds, with one life per round and a camera that stays with your
 body before spectating.**
-Accounts, unlocks and persistence are still ahead; see the roadmap at the end.
+Three more guns unlock as you win duels - 3, 8 and 15 wins, banked in your
+browser - and the armoury in the hub lists the ladder and what each gun costs.
+Accounts and cross-device persistence are still ahead; see the roadmap at the end.
 
 **Play it in the browser: <https://roblox-rivals-copy-bylw1c.freebuff.site/>** — the
 deployed client build. Practice vs bots runs entirely in your tab, and **HOST
@@ -642,7 +644,8 @@ balancer stops sending new players before the process goes away.
 
 - Postgres, Prisma and `docker-compose.yml` (next part of milestone 2: accounts,
   persisted inventory and match history)
-- Unlocks, currency and the loadout screen (milestone 4)
+- Currency and a shop; the gun ladder, the break-time loadout and the hub
+  armoury are already in (milestone 4)
 - Online 5v5, and a peer-to-peer duel beyond 1v1 (the hosted room seats four; the
   WebRTC host path still runs one guest)
 - A hosted match server: the public build above is static, so its WebSocket duel

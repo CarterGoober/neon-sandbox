@@ -7,8 +7,9 @@ import { Effects } from './render/effects';
 import { Crater, Debris, RocketView, syncDamage } from './render/damage';
 import { BLAST_CELL_CAP } from '../shared/match';
 import { stationAt } from '../shared/stations';
+import { armouryAt, armouryBoard } from '../shared/armoury';
 import { PLAYER_LOADOUT } from '../shared/weapons';
-import { nextGun, nextUnlock } from '../shared/unlocks';
+import { GUN_LADDER, nextGun, nextUnlock } from '../shared/unlocks';
 import { bankWin, banksWin, readWins } from './profile';
 import { CHIP_CELLS } from '../shared/destruction';
 import { Hud } from './ui/hud';
@@ -20,7 +21,7 @@ import type { BotDifficulty } from '../shared/bots';
 import { GuestTransport } from './net/guest';
 import { hostLink, guestLink, type GuestLink, type HostLink } from './net/webrtc';
 import type { Link } from './net/link';
-import type { Transport } from './net/transport';
+import type { MatchResult, Transport } from './net/transport';
 import { GameAudio } from './audio';
 import { cameraPose, eyePosition, muzzlePosition } from '../shared/combat';
 import {
@@ -40,6 +41,7 @@ import {
 } from '../shared/protocol';
 import { setBurialCue } from './render/burialSequence';
 import { StationViews } from './render/stations';
+import { ArmouryView } from './render/armoury';
 import { clamp, rightFromYaw } from '../shared/math';
 import type { PlayerState, SimEvent, Vec3 } from '../shared/types';
 
@@ -68,6 +70,7 @@ const debris = new Debris(view.scene);
 const crater = new Crater(view.scene);
 const rockets = new RocketView(view.scene);
 const stations = new StationViews(view.scene);
+const armoury = new ArmouryView(view.scene);
 const hud = new Hud();
 const audio = new GameAudio();
 
@@ -90,6 +93,9 @@ const queueReadyButton = document.getElementById('queue-ready') as HTMLButtonEle
 const practiceButton = document.getElementById('practice') as HTMLButtonElement | null;
 const walkButton = document.getElementById('walk') as HTMLButtonElement | null;
 const stationPrompt = document.getElementById('station-prompt');
+const armouryPanel = document.getElementById('armoury');
+const armouryHead = document.getElementById('armoury-head');
+const armouryRows = document.getElementById('armoury-rows');
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('#difficulty button[data-difficulty]'),
 );
@@ -544,8 +550,8 @@ function matchLabel(info: MatchInfo): string {
 function unlockLine(won: boolean, gainedOne: boolean, practice: boolean): string {
   const total = `${wins} ${wins === 1 ? 'WIN' : 'WINS'}`;
   if (won && gainedOne) {
-    const earned = nextUnlock(wins - 1);
-    if (earned && earned.unlockWins === wins) return `${total} · UNLOCKED ${earned.name}`;
+    const earned = GUN_LADDER.find((gun) => gun.unlockWins === wins);
+    if (earned) return `${total} · UNLOCKED ${earned.name}`;
   }
   const next = nextUnlock(wins);
   const aim = next
@@ -557,18 +563,18 @@ function unlockLine(won: boolean, gainedOne: boolean, practice: boolean): string
   return `${total} · ${aim}`;
 }
 
-function showResult(result: { winner: number; rounds: [number, number] }): void {
+function showResult(result: MatchResult): void {
   const active = transport;
   const me = active ? active.getPlayer(active.localId) : undefined;
-  const myTeam = me?.team ?? 0;
+  // No local body means this tab is not in the match: no team, so no win.
+  const myTeam = me ? me.team : -1;
   // One bank per match: a repeated result call must not count the win twice.
   const first = !showingResult;
   const won = result.winner !== -1 && result.winner === myTeam;
-  // A practice match runs on this tab alone, so its wins do not buy guns: easy
-  // bots fall in seconds and the ladder would mean nothing.
-  const practice = active instanceof LocalTransport;
+  // Practice is a warm-up and a walkover is not a match: neither buys a gun.
+  const practice = active?.mode === 'practice';
   const before = wins;
-  if (first && banksWin(won, practice)) wins = bankWin();
+  if (first && banksWin(won, practice, result.reason)) wins = bankWin();
   showingResult = true;
   document.exitPointerLock();
   if (resultTitle) {
@@ -723,6 +729,33 @@ function startDuel(readyNow = false): void {
   const next = new SocketTransport({ arena, name: callsign(), token: readToken(), events: duelEvents() });
   activate(next);
   ask(next);
+}
+
+/**
+ * The armoury board: one row per gun with its price, or the fact that it is
+ * already yours. Built from the shared ladder, so it cannot drift from the
+ * picker in the break.
+ */
+function renderArmoury(open: boolean): void {
+  show(armouryPanel, open);
+  if (!open) return;
+  const board = armouryBoard(wins);
+  if (armouryHead) armouryHead.textContent = board.headline;
+  if (!armouryRows) return;
+  armouryRows.replaceChildren(
+    ...board.rows.map((row) => {
+      const item = document.createElement('li');
+      item.className = row.owned ? 'owned' : 'locked';
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = row.name;
+      const price = document.createElement('span');
+      price.className = 'price';
+      price.textContent = row.detail;
+      item.append(name, price);
+      return item;
+    }),
+  );
 }
 
 /**
@@ -1082,6 +1115,8 @@ let lastFrame = performance.now();
 let lastInHub: boolean | null = null;
 /** Last pad prompt drawn, so the DOM is only touched when it changes. */
 let lastPrompt: string | null = null;
+/** Whether the armoury board is already up. */
+let lastArmoury = false;
 /** Countdown number already announced, so each beat is sounded once. */
 let countdownBeat = 0;
 
@@ -1119,6 +1154,17 @@ function frame(nowMs: number): void {
     lastPrompt = prompt;
     show(stationPrompt, prompt !== null);
     if (stationPrompt && prompt) stationPrompt.textContent = prompt;
+  }
+
+  // The armoury board is a place, not a menu: it is up while the body stands at
+  // the racks, and the wall itself repaints only when a win moves the ladder.
+  armoury.setVisible(inHub);
+  armoury.sync(wins);
+  const atArmoury =
+    local !== null && (active?.inWarmup ?? false) && armouryAt(local.pos);
+  if (atArmoury !== lastArmoury) {
+    lastArmoury = atArmoury;
+    renderArmoury(atArmoury);
   }
 
   if (inMatch) syncViews(states, dt);

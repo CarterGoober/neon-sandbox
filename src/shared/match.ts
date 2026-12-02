@@ -472,6 +472,18 @@ export class Match {
     else this.useHeal(p, def, slot);
   }
 
+  /**
+   * When this slot may act again. Ticks arrive every 1/30 s, but a fast gun's
+   * rounds are closer together than that: carry the remainder of the last
+   * interval so 1400 rpm is not quietly rounded down to the tick rate. A gap
+   * longer than one interval - the trigger was released - restarts the cycle
+   * instead of banking shots up for a burst.
+   */
+  private scheduleNextFire(p: PlayerState, slot: number, seconds: number): void {
+    const previous = p.nextFireAt[slot] ?? 0;
+    p.nextFireAt[slot] = (this.now - previous > seconds ? this.now : previous) + seconds;
+  }
+
   private startReload(p: PlayerState): void {
     const def = WEAPONS[p.loadout[p.activeSlot]];
     if (!def || def.slotKind !== 'gun') return;
@@ -503,13 +515,7 @@ export class Match {
     }
 
     p.ammo[slot]--;
-    // Ticks arrive every 1/30 s, but a fast gun's rounds are closer together than
-    // that: carry the remainder of the last interval so a 1400 rpm gun is not
-    // quietly rounded down to the tick rate. A gap longer than one interval (the
-    // trigger was released) restarts the cycle instead of banking shots.
-    const interval = 60 / def.rpm;
-    const previous = p.nextFireAt[slot] ?? 0;
-    p.nextFireAt[slot] = (this.now - previous > interval ? this.now : previous) + interval;
+    this.scheduleNextFire(p, slot, 60 / def.rpm);
 
     if (def.explosive) {
       this.launchRocket(p, def, slot);
@@ -647,7 +653,7 @@ export class Match {
   }
 
   private swingMelee(p: PlayerState, def: MeleeDef, slot: number): void {
-    p.nextFireAt[slot] = this.now + def.swingMs / 1000;
+    this.scheduleNextFire(p, slot, def.swingMs / 1000);
     const pose = cameraPose(p, this.arena);
     const hits = meleeHits(p, this.players, this.arena, def);
     const rays: ShotRay[] = [];
@@ -662,7 +668,7 @@ export class Match {
   private useHeal(p: PlayerState, def: HealDef, slot: number): void {
     if (p.ammo[slot] <= 0 || p.health >= MAX_HEALTH) return;
     p.ammo[slot]--;
-    p.nextFireAt[slot] = this.now + def.cooldownMs / 1000;
+    this.scheduleNextFire(p, slot, def.cooldownMs / 1000);
     const before = p.health;
     p.health = Math.min(MAX_HEALTH, p.health + def.healAmount);
     this.events.push({ type: 'heal', playerId: p.id, amount: p.health - before });
