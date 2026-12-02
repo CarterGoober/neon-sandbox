@@ -63,13 +63,12 @@ function report(title: string): void {
 }
 
 // --- a live site: the page, the bundle it names, and the socket beside it ---
-// The bundle carries the server's start-up line as text, so a 200 is not
-// enough: it also has to be this build, from the current protocol.
-const MARKER = `protocol v${PROTOCOL_VERSION}`;
 /**
- * The bundle only carries the client, never the server's start-up line, so the
- * check also needs a client string. This one dates from the sighting scope
- * commit, so an older deploy fails even though it serves a page.
+ * A 200 is not enough: the bundle also has to be this build. The bundle only
+ * carries the client (never the server's start-up line, which names the
+ * protocol), so the marker is a client string. This one dates from the sighting
+ * scope commit, so an older deploy fails even though it serves a page. Move it
+ * when a change should be able to prove itself served.
  */
 const BUILD_TEXT = 'RECONNECTING';
 
@@ -130,11 +129,11 @@ if (process.argv[2]) {
 
   const script = js ? await fetch(site + js) : null;
   const bundle = script ? await script.text() : '';
-  const current = bundle.includes(MARKER) && bundle.includes(BUILD_TEXT);
+  const current = bundle.includes(BUILD_TEXT);
   check(
     'the live bundle answers 200 and is this build',
     script?.status === 200 && current,
-    `${script?.status ?? 'not fetched'}, ${bundle.length} bytes, "${MARKER}" & "${BUILD_TEXT}" ${current ? 'found' : 'missing'}`,
+    `${script?.status ?? 'not fetched'}, ${bundle.length} bytes, "${BUILD_TEXT}" ${current ? 'found' : 'missing'}`,
   );
 
   const style = css ? await fetch(site + css) : null;
