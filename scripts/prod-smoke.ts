@@ -14,6 +14,10 @@ import type { Snapshot } from '../src/shared/types';
  * `net-smoke` covers server logic against the TS sources; this covers the thing
  * you actually deploy - static files, MIME and cache headers, the per-address
  * buckets behind a proxy, and a clean SIGTERM drain. Run `npm run build` first.
+ *
+ * `npm run prod-smoke -- https://example.freebuff.site` checks a live site
+ * instead: the page, the exact bundle it names, and a socket on the same origin.
+ * A deploy that serves 404 or an old bundle fails here.
  */
 const results: Array<[string, boolean, string]> = [];
 const check = (name: string, ok: boolean, detail: string): void => {
@@ -42,6 +46,115 @@ function freePort(): Promise<number> {
   });
 }
 
+let failed = 0;
+function report(title: string): void {
+  const rule = '-'.repeat(Math.max(41, title.length));
+  console.log(`\n${title}\n`);
+  console.log(rule);
+  for (const [name, ok, detail] of results) {
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  [${detail}]`);
+    if (!ok) failed++;
+  }
+  console.log(rule);
+  console.log(
+    failed === 0 ? `All ${results.length} checks passed.` : `${failed} of ${results.length} checks failed.`,
+  );
+  if (failed > 0) process.exitCode = 1;
+}
+
+// --- a live site: the page, the bundle it names, and the socket beside it ---
+// The bundle carries the server's start-up line as text, so a 200 is not
+// enough: it also has to be this build, from the current protocol.
+const MARKER = `protocol v${PROTOCOL_VERSION}`;
+/**
+ * The bundle only carries the client, never the server's start-up line, so the
+ * check also needs a client string. This one dates from the sighting scope
+ * commit, so an older deploy fails even though it serves a page.
+ */
+const BUILD_TEXT = 'RECONNECTING';
+
+interface Client {
+  ws: WebSocket;
+  version: number | null;
+  warmup: string | null;
+  snapshot: Snapshot | null;
+  room: string | null;
+  closeCode: number | null;
+}
+
+function connectTo(url: string): Promise<Client> {
+  return new Promise((done) => {
+    const ws = new WebSocket(`${url}/ws`);
+    const client: Client = {
+      ws,
+      version: null,
+      warmup: null,
+      snapshot: null,
+      room: null,
+      closeCode: null,
+    };
+    const unmet = setTimeout(() => done(client), 8000);
+    ws.on('open', () => {
+      ws.send(JSON.stringify({ t: 'hello', name: 'LIVE' } satisfies ClientMessage));
+    });
+    ws.on('message', (raw) => {
+      const message = JSON.parse(String(raw)) as ServerMessage;
+      if (message.t === 'welcome') client.version = message.version;
+      else if (message.t === 'warmup') client.warmup = message.playerId;
+      else if (message.t === 'warmupSnapshot' || message.t === 'snapshot') client.snapshot = message.snapshot;
+      if (client.version !== null && client.warmup !== null) {
+        clearTimeout(unmet);
+        done(client);
+      }
+    });
+    ws.on('close', (code) => {
+      client.closeCode = code;
+      clearTimeout(unmet);
+      done(client);
+    });
+    ws.on('error', () => undefined);
+  });
+}
+
+if (process.argv[2]) {
+  const site = process.argv[2].replace(/\/+$/, '');
+  const page = await fetch(`${site}/`);
+  const html = await page.text();
+  const js = html.match(/\/assets\/[^"']+\.js/)?.[0] ?? '';
+  const css = html.match(/\/assets\/[^"']+\.css/)?.[0] ?? '';
+  check(
+    'the live page answers 200 with the shell and its bundles',
+    page.status === 200 && html.includes('id="app"') && js !== '' && css !== '',
+    `${page.status}, ${html.length} bytes, js ${js || 'none'}, css ${css || 'none'}`,
+  );
+
+  const script = js ? await fetch(site + js) : null;
+  const bundle = script ? await script.text() : '';
+  const current = bundle.includes(MARKER) && bundle.includes(BUILD_TEXT);
+  check(
+    'the live bundle answers 200 and is this build',
+    script?.status === 200 && current,
+    `${script?.status ?? 'not fetched'}, ${bundle.length} bytes, "${MARKER}" & "${BUILD_TEXT}" ${current ? 'found' : 'missing'}`,
+  );
+
+  const style = css ? await fetch(site + css) : null;
+  check(
+    'the live stylesheet answers 200',
+    style?.status === 200,
+    `${style?.status ?? 'not fetched'} ${style?.headers.get('content-type') ?? ''}`,
+  );
+
+  // A page is not a game: the socket is on the same origin, so a static host
+  // that serves the files but drops /ws fails here rather than in a browser.
+  const live = await connectTo(site);
+  check(
+    'a socket on the live origin is greeted by the server',
+    live.version === PROTOCOL_VERSION && live.warmup !== null,
+    `protocol ${live.version ?? 'none'}, warmup ${live.warmup ? 'yes' : 'no'}, close ${live.closeCode ?? 'none'}`,
+  );
+  live.ws.close();
+  report(`Neon Sandbox - live site checks (${site})`);
+} else {
 if (!existsSync(resolve(process.cwd(), 'dist', 'index.html'))) {
   console.error('dist/index.html is missing: run "npm run build" first.');
   process.exit(1);
@@ -70,15 +183,6 @@ child.stdout.on('data', (chunk: string) => (log += chunk));
 child.stderr.on('data', (chunk: string) => (log += chunk));
 
 const exited = new Promise<number | null>((done) => child.on('exit', (code) => done(code)));
-
-interface Client {
-  ws: WebSocket;
-  version: number | null;
-  warmup: string | null;
-  snapshot: Snapshot | null;
-  room: string | null;
-  closeCode: number | null;
-}
 
 function connect(ip: string): Promise<Client> {
   return new Promise((done) => {
@@ -283,15 +387,5 @@ if (listening) {
   child.kill('SIGKILL');
 }
 
-let failed = 0;
-console.log('\nNeon Sandbox - production host checks (built dist, TRUST_PROXY, real socket)\n');
-console.log('-------------------------------------------------------------------------');
-for (const [name, ok, detail] of results) {
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  [${detail}]`);
-  if (!ok) failed++;
+report('Neon Sandbox - production host checks (built dist, TRUST_PROXY, real socket)');
 }
-console.log('-------------------------------------------------------------------------');
-console.log(
-  failed === 0 ? `All ${results.length} checks passed.` : `${failed} of ${results.length} checks failed.`,
-);
-if (failed > 0) process.exitCode = 1;
