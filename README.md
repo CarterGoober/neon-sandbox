@@ -7,20 +7,20 @@ white sandbox arena, hitscan weapons and a slide that actually gets you out of
 trouble. Everything in the game — geometry, textures, models, sounds — is created
 in this repository. Nothing is derived from another game's assets.
 
-**Current state: milestone 2 in progress — online duels two ways: a peer-to-peer
-duel that needs no server at all, and the hosted-WebSocket duel for when you have
-one, which seats 1v1 or 2v2; plus bot practice in both formats. Every mode is
+**Current state: milestone 2 in progress — online duels on the hosted WebSocket
+server, which seats 1v1 or 2v2, plus bot practice in both formats. Every mode is
 best of three rounds, with one life per round and a camera that stays with your
 body before spectating.**
 Three more guns unlock as you win duels - 3, 8 and 15 wins, banked in your
-browser - and the armoury in the hub lists the ladder and what each gun costs.
-Accounts and cross-device persistence are still ahead; see the roadmap at the end.
+browser - and the armoury in the hub lists the ladder and lets you put any owned
+gun in any of the four slots. Scrap pays out for kills and won duels and buys
+poses and colour skins at the shop across the hall. Accounts and cross-device
+persistence are still ahead; see the roadmap at the end.
 
 **Play it in the browser: <https://roblox-rivals-copy-bylw1c.freebuff.site/>** — the
-deployed client build. Practice vs bots runs entirely in your tab, and **HOST
-ONLINE** / **JOIN ONLINE** pair two browsers directly over a WebRTC data channel
-with a copy-pasted invite, so online play works from that static build too. The
-WebSocket duel needs the match server described under [Deploying](#deploying).
+deployed client build. Practice vs bots and the walk-around lobby run entirely in
+your tab; the WebSocket duel needs the match server described under
+[Deploying](#deploying).
 
 ![A red fighter sliding across the white sandbox arena while an opponent trades shots from cover](artifacts/arena.webp)
 
@@ -40,19 +40,22 @@ npm run dev        # client + Vite dev server on http://localhost:3000
 `npm ci` installs the locked dependency versions; plain `npm install` also works.
 Node 22 or newer.
 
-Online works without the server: press **HOST ONLINE**, send the invite it gives
-you to the other player, paste their reply back, and they paste the invite and the
-answer. The host's tab runs the match and the guest plays from it. With
-`npm run server` running, **SERVER DUEL** in two tabs is the hosted version of the
-same duel and needs no code exchange: each tab picks a format, queues, then presses
-**READY UP**, and the match starts once the room is full and everyone is ready -
-two players for 1V1, four for 2V2, two a side. **WALK AROUND** drops you into that
+Online play is server play. With `npm run server` running, **SERVER DUEL** in two
+tabs queues both clients: each tab picks a format, queues, then presses **READY
+UP**, and the match starts once the room is full and everyone is ready - two
+players for 1V1, four for 2V2, two a side. **WALK AROUND** drops you into that
 shared world: stand on the 1V1 or 2V2 pad by either home spawn and press **E** to
-queue and ready up in one press, and you keep walking while the search runs. **PRACTICE VS BOTS** starts the offline
-match with the same simulation run in the tab. The **1V1 / 2V2** switch above the
-button picks the format for both: 1v1 is you against KILN, 2v2 adds VEX on your
-side and NULL-7 against you. **EASY / MEDIUM / HARD** beneath it picks the bot tier; MEDIUM
-is the default, HARD is the brain as tuned below.
+queue and ready up in one press, and you keep walking while the search runs. The
+walk-around lobby has two stations: the armoury on the west wall and the shop on
+the east wall, both a short walk from spawn. Walking into range opens the board;
+arrows pick a row, `1`-`4` pick an armoury slot, and `E` or Enter buys, equips or
+assigns. Names you type in the lobby are sent to the server, so the online list
+and the floating tags over every other player show the real callsign, and the
+skins you own are painted on your body for everyone. **PRACTICE VS BOTS** starts
+the offline match with the same simulation run in the tab. The **1V1 / 2V2**
+switch above the button picks the format for both: 1v1 is you against KILN, 2v2
+adds VEX on your side and NULL-7 against you. **EASY / MEDIUM / HARD** beneath it
+picks the bot tier; MEDIUM is the default, HARD is the brain as tuned below.
 
 To serve the built client and the socket from one process:
 
@@ -68,8 +71,7 @@ npm run server     # http://localhost:8080, PORT=<port> to override
 | `npm run server` | Authoritative room server (WebSocket at `/ws`, serves `dist/` if built) |
 | `npm run measure` | Headless measurement of slide vs sprint, jump arc, cooldowns |
 | `npm run difficulty-bench` | Headless difficulty tiers: pressure, head-to-head, jump and swap cadence |
-| `npm run smoke` | Headless combat/bot/cover checks against the shared sim |
-| `npm run peer-smoke` | Headless host/guest peer duel over an in-memory link |
+| `npm run smoke` | Headless combat/bot/cover and shop checks against the shared sim |
 | `npm run net-smoke` | Headless two-client network checks against the real server |
 | `npm run prod-smoke` | Production-host checks: built client served, health headers, proxy buckets, SIGTERM drain (build first) |
 
@@ -108,19 +110,17 @@ src/shared/            AUTHORITATIVE SIMULATION (no DOM, no three.js)
   bots.ts              bot brains that emit the same InputFrames as a human
   match.ts             the match loop: weapons, damage, rounds, score
   protocol.ts          the wire contract shared by client and server
+  shop.ts              scrap, pose prices, the skin catalogue and shop stock
 server/                Node room server (the authority)
   index.ts             HTTP + static files, WebSocket upgrade, session/queue
   room.ts              30 Hz match loop, 20 Hz snapshots, result, reconnect
 src/client/            three.js client
   net/local.ts         practice transport: runs Match in the tab
   net/socket.ts        hosted duel transport: input up, snapshots down, prediction
-  net/host.ts          peer host: runs the Match and applies the guest's frames
-  net/guest.ts         peer guest: prediction and reconciliation, no authority
-  net/link.ts          peer wire contract, frame sanitising, in-memory pairing
-  net/webrtc.ts        invite/reply code exchange over a WebRTC data channel
   net/transport.ts     the small surface every transport implements
   render/              scene, arena, character, weapon models, effects, textures
     damage.ts          destruction mask shader, debris pool, rocket models
+    shop.ts            the shop station: board, sign and display plinths
   ui/hud.ts            inventory, vitals, crosshair, kill feed, round banner, spectate
   audio.ts             procedural WebAudio weapons, hits, movement, UI
   input.ts             pointer-lock mouse aim + keyboard edges
@@ -177,9 +177,9 @@ scripts/               headless measurement, simulation and network checks
 
 ### Rounds, death and spectating
 
-Every mode - 1v1 or 2v2 practice in the tab, the peer duel and the server duel -
-plays the same best-of-three, because the round rules live in the shared `Match`
-rather than in any one transport.
+Every mode - 1v1 or 2v2 practice in the tab and the server duel - plays the same
+best-of-three, because the round rules live in the shared `Match` rather than in
+any one transport.
 
 - **A round is one life.** There is no respawn while the round is live: a downed
   player stays down until the round is decided. A round ends the moment a team has
@@ -325,38 +325,35 @@ The old brain's two measured weaknesses: it advanced on the enemy's live positio
 without line of sight (effectively omniscient), and it held the rifle at every
 range with roughly a 50 % fire duty cycle.
 
-### Peer duels, no server
+### Scrap, the shop and skins
 
-The deployed build is static, so the WebSocket room cannot run there. **HOST
-ONLINE** and **JOIN ONLINE** add a second online path that needs no host at all:
+Scrap is the one currency and it comes from playing, not from an account: like
+wins and kills it lives in this browser's storage, so the balance follows the
+machine rather than the callsign.
 
-- **One authority still.** The host's tab runs the same `Match` the Node room
-  runs, at the same fixed 30 Hz, applying its own input frames and the guest's.
-  It ships snapshots at 15 Hz with an ack of the last guest frame it used, and
-  ends the duel on the same best-of-three round rules as the server room.
-- **The guest predicts only itself**, exactly like the socket client: re-base on
-  the snapshot, replay the frames still in flight, smooth the leftover error.
-  Health, ammo and score are never predicted.
-- **The connection is a WebRTC data channel**, so it works from a static page with
-  no signalling service: the host's invite and the guest's reply are gzipped
-  base64 blobs exchanged by copy and paste. STUN is the only outside dependency,
-  and on one network the local candidates are enough on their own.
-- **Every guest frame is sanitised before it reaches the simulation**
-  (`src/client/net/link.ts`): movement clamped to ±1, pitch clamped, unknown
-  slots dropped, non-numeric sequences rejected - the same rules the server
-  applies to sockets.
-
-`npm run peer-smoke` — 7/7 checks over an in-memory link:
-
-```
-PASS  guest input drives the host authority        guest travelled 2.18 m on the host
-PASS  guest receives both players in snapshots     2 players, sim time 2.00s
-PASS  guest prediction stays close to the authority  prediction differs by 0.000 m
-PASS  host and guest agree on the score            0-0 vs 0-0
-PASS  host damage reaches the guest                5 hits, guest health 0
-PASS  a tampered input frame is clamped            forward 1, right -1, pitch 1.35, slot 3
-PASS  leaving the duel ends it for the host        host saw {"winner":0,"rounds":[1,0]}
-```
+- **Earning.** +10 scrap for every kill - practice included - and +40 for winning a
+  real duel. A walkover by disconnect pays no win bonus.
+- **The two stations.** The armoury sits on the west wall at `(-20.9, 10)`, eight
+  and a half metres up the wall from the `z = 18.5` spawn; the shop mirrors it on
+  the east wall at `(20.9, 10)`. Both boards open by themselves when the body is
+  within 2.6 m, clear of the queue pads and the step block.
+- **Using a board.** Up/Down or W/S move the highlighted row, `1`-`4` pick the
+  armoury slot, and `E` or Enter acts. The armoury puts any owned gun in any slot
+  (swapping if that gun is already in another one) and shows what each locked gun
+  still costs in wins. The shop buys or equips the selected row. Rows are also
+  clickable when the pointer is unlocked.
+- **Poses.** READY is free; CROSSED, SALUTE and FLEX cost 120, 300 and 650 scrap.
+  A kill count that already passed a pose's old threshold (5, 15 and 30 kills)
+  still owns it, so nothing earned is taken away. Buying equips it, and the pose
+  is replicated so other players see it while you stand still.
+- **Skins.** STANDARD is free; MAGENTA, LIME, ICE and GOLD cost 150, 250, 300 and
+  400 scrap. They are palette swaps of the same character, painted on your lobby
+  and match body. The chosen id travels in the hello and in a `skin` message; the
+  server checks it against the catalogue, so an invented id never reaches a
+  snapshot or another player.
+- **Name tags.** Every other player in the lobby and in a match carries a floating
+  callsign above their head, tinted by their team or skin accent, faded with
+  distance and hidden for the dead. Your own tag is never drawn.
 
 ## Measured results
 
@@ -645,13 +642,9 @@ balancer stops sending new players before the process goes away.
 
 - Postgres, Prisma and `docker-compose.yml` (next part of milestone 2: accounts,
   persisted inventory and match history)
-- Currency and a shop; the gun ladder, the break-time loadout and the hub
-  armoury are already in (milestone 4)
-- Online 5v5, and a peer-to-peer duel beyond 1v1 (the hosted room seats four; the
-  WebRTC host path still runs one guest)
+- Online 5v5 (the hosted room seats four: 1v1 or 2v2)
 - A hosted match server: the public build above is static, so its WebSocket duel
-  needs the deploy steps run against a live account; peer duels need nothing
-  (milestone 5)
+  needs the deploy steps run against a live account (milestone 5)
 - Server-side anti-cheat beyond input validation (no movement history checks yet)
 
 ## Assets

@@ -15,6 +15,7 @@ import type {
   Vec3,
 } from './types';
 import { DEFAULT_LOADOUT, PLAYER_LOADOUT, WEAPONS, initialAmmo } from './weapons';
+import { knownSkin } from './shop';
 import { POSES } from './poses';
 import { MOVE, stepMovement } from './movement';
 import { CHIP_CELLS, CHIP_RADIUS } from './destruction';
@@ -145,7 +146,7 @@ export class Match {
       name: opts.name,
       team: opts.team,
       isBot: opts.isBot ?? false,
-      styleId: opts.styleId ?? 'standard',
+      styleId: knownSkin(opts.styleId) ? opts.styleId : 'standard',
       pose: opts.pose ?? 'ready',
       pos: { ...spawn.pos },
       vel: v3(),
@@ -205,6 +206,22 @@ export class Match {
     const player = this.players.find((p) => p.id === id);
     if (!player || !POSES.some((entry) => entry.id === pose)) return false;
     player.pose = pose;
+    return true;
+  }
+
+  /** A cosmetic skin from the shop catalogue; anything else is refused. */
+  setStyle(id: string, styleId: string): boolean {
+    const player = this.players.find((p) => p.id === id);
+    if (!player || !knownSkin(styleId)) return false;
+    player.styleId = styleId;
+    return true;
+  }
+
+  /** Lobby rename: the shared body carries the callsign other clients read. */
+  setName(id: string, name: string): boolean {
+    const player = this.players.find((p) => p.id === id);
+    if (!player || name.trim() === '') return false;
+    player.name = name;
     return true;
   }
 

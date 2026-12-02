@@ -17,6 +17,14 @@
         <p class="tag">ARMOURY</p>
         <p id="armoury-head"></p>
         <ul id="armoury-rows"></ul>
+        <p class="panel-hint" id="armoury-hint"></p>
+      </div>
+
+      <div id="shop" class="hidden">
+        <p class="tag">SHOP</p>
+        <p id="shop-head"></p>
+        <ul id="shop-rows"></ul>
+        <p class="panel-hint" id="shop-hint"></p>
       </div>
 
       <div id="hud">
@@ -97,15 +105,7 @@
               CALLSIGN
               <input id="callsign" maxlength="12" spellcheck="false" autocomplete="off" value="PLAYER" />
             </label>
-            <div class="lobby-actions">
-              <button id="host-online" type="button">HOST ONLINE</button>
-              <button id="join-online" type="button" class="ghost">JOIN ONLINE</button>
-            </div>
-            <div id="peer-box" class="hidden">
-              <p id="peer-hint">SEND THE INVITE TO YOUR OPPONENT.</p>
-              <textarea id="peer-code" spellcheck="false" autocomplete="off" rows="3"></textarea>
-              <button id="peer-next" type="button">CONTINUE</button>
-            </div>
+
             <div id="format" role="group" aria-label="Practice format">
               <span class="caption">FORMAT</span>
               <button type="button" data-format="1v1" class="selected" aria-pressed="true">1V1</button>
@@ -120,6 +120,7 @@
             <div id="poses" role="group" aria-label="Pose">
               <span class="caption">POSE</span>
             </div>
+            <p class="hint" id="scrap-line">SCRAP 0</p>
             <div class="lobby-actions">
               <button id="practice" type="button" class="ghost">PRACTICE VS BOTS</button>
               <button id="quick-match" type="button" class="ghost">SERVER DUEL</button>
@@ -140,7 +141,8 @@
             <li><b>MOUSE</b> aim &middot; <b>RMB</b> scope &middot; <b>LMB</b> fire</li>
             <li><b>R</b> reload</li>
             <li><b>1-4</b> weapon slots · <b>1-4</b> again between rounds to swap guns</li>
-            <li><b>E</b> queue at a pad</li>
+            <li><b>E</b> queue at a pad · use the station you are at</li>
+            <li><b>↑↓</b> station row · <b>1-4</b> armoury slot · <b>E/ENTER</b> buy or equip</li>
             <li><b>M</b> mute audio</li>
           </ul>
 

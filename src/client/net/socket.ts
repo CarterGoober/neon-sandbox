@@ -29,6 +29,8 @@ export interface DuelEvents {
 export interface SocketTransportOptions {
   arena: Arena;
   name: string;
+  /** Equipped skin id; sent with hello so the first lobby body already has it. */
+  styleId?: string;
   token: string | null;
   /** True for a load-time dial whose only job is to find a duel to resume. */
   resume?: boolean;
@@ -57,6 +59,8 @@ export class SocketTransport implements Transport {
   inWarmup = false;
   /** Equipped pose, re-sent when a socket or a duel appears. */
   private pose = 'ready';
+  /** Equipped skin; kept here so it can be re-sent with hello. */
+  private styleId: string;
   /** Roster id from the welcome, known before a match gives us a player id. */
   selfId = '';
   /**
@@ -96,6 +100,7 @@ export class SocketTransport implements Transport {
   constructor(options: SocketTransportOptions) {
     this.arena = options.arena;
     this.name = options.name;
+    this.styleId = options.styleId ?? 'standard';
     this.token = options.token;
     this.resuming = options.resume === true;
     this.events = options.events;
@@ -190,6 +195,18 @@ export class SocketTransport implements Transport {
   setPose(pose: string): void {
     this.pose = pose;
     this.send({ t: 'pose', pose });
+  }
+
+  /** Rename in the lobby: the roster and the shared body both follow. */
+  setName(name: string): void {
+    this.name = name;
+    this.send({ t: 'name', name });
+  }
+
+  /** Equip a shop skin; the server keeps it for the next duel body too. */
+  setSkin(styleId: string): void {
+    this.styleId = styleId;
+    this.send({ t: 'skin', styleId });
   }
 
   /**
@@ -302,7 +319,12 @@ export class SocketTransport implements Transport {
     socket.addEventListener('open', () => {
       if (this.ws !== socket) return;
       this.events.onStatus?.('ONLINE');
-      this.send({ t: 'hello', name: this.name, ...(this.token ? { token: this.token } : {}) });
+      this.send({
+        t: 'hello',
+        name: this.name,
+        styleId: this.styleId,
+        ...(this.token ? { token: this.token } : {}),
+      });
     });
 
     socket.addEventListener('message', (event) => {

@@ -35,5 +35,9 @@ export interface Transport {
   setLoadout(loadout: string[]): void;
   /** Equip a lobby pose; cosmetic, replicated so other players see it. */
   setPose(pose: string): void;
+  /** Rename in the lobby; practice has no roster to update. */
+  setName?(name: string): void;
+  /** Equip a shop skin; practice shows it on the local body directly. */
+  setSkin?(styleId: string): void;
   dispose(): void;
 }

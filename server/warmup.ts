@@ -9,6 +9,8 @@ export interface WarmupPeer {
   readonly name: string;
   /** Equipped lobby pose, carried in from the session. */
   pose: string;
+  /** Equipped skin id, carried in from the session. */
+  styleId?: string;
   send(message: ServerMessage): void;
 }
 
@@ -56,6 +58,7 @@ export class Warmup {
       name: peer.name,
       team: 0,
       pose: peer.pose,
+      styleId: peer.styleId ?? 'standard',
     });
     if (spawn) {
       player.pos = { ...spawn.pos };
@@ -70,6 +73,16 @@ export class Warmup {
   /** A pose change reaches the shared lobby world at once, for everyone. */
   setPose(playerId: string, pose: string): void {
     this.match.setPose(playerId, pose);
+  }
+
+  /** A skin change reaches the shared lobby world at once, for everyone. */
+  setStyle(playerId: string, styleId: string): void {
+    this.match.setStyle(playerId, styleId);
+  }
+
+  /** A lobby rename reaches the shared body other clients read the name from. */
+  setName(playerId: string, name: string): void {
+    this.match.setName(playerId, name);
   }
 
   remove(playerId: string): void {

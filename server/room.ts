@@ -14,6 +14,8 @@ export interface RoomPeer {
   readonly name: string;
   /** Equipped lobby pose; a cosmetic field carried into the duel. */
   pose: string;
+  /** Equipped skin id from the shop catalogue; carried into the duel too. */
+  styleId?: string;
   send(message: ServerMessage): void;
 }
 
@@ -76,7 +78,13 @@ export class Room {
   /** Adds a player to the match. Both players are joined before start(). */
   join(peer: RoomPeer, team: number): void {
     this.peers.set(peer.playerId, peer);
-    this.match.addPlayer({ id: peer.playerId, name: peer.name, team, pose: peer.pose });
+    this.match.addPlayer({
+      id: peer.playerId,
+      name: peer.name,
+      team,
+      pose: peer.pose,
+      styleId: peer.styleId ?? 'standard',
+    });
     this.outbox.push(...this.match.drainEvents());
   }
 

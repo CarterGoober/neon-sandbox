@@ -5,8 +5,8 @@ import type { InputFrame, SimEvent, Snapshot } from './types';
  * simulation itself lives in src/shared and is imported by both sides, so this
  * file only carries what crosses the socket: intent in, state and events out.
  */
-// v10: input frames carry the held aim, and snapshots carry `scoped`.
-export const PROTOCOL_VERSION = 10;
+// v11: clients can rename and pick a cosmetic skin outside a duel.
+export const PROTOCOL_VERSION = 11;
 
 /** Simulation is fixed at 30 Hz; renders run as fast as the display allows. */
 export const TICK_HZ = 30;
@@ -50,10 +50,14 @@ export interface MatchInfo {
 }
 
 export type ClientMessage =
-  | { t: 'hello'; name: string; token?: string }
+  | { t: 'hello'; name: string; token?: string; styleId?: string }
   | { t: 'queue'; name?: string; format?: MatchFormat }
   | { t: 'leave' }
   | { t: 'ready'; ready: boolean }
+  /** Rename while in the lobby; the roster and the shared lobby body follow. */
+  | { t: 'name'; name: string }
+  /** Equip a cosmetic skin; validated against the shop catalogue by the server. */
+  | { t: 'skin'; styleId: string }
   | { t: 'input'; frame: InputFrame }
   /** Swap weapons between rounds; the server refuses it once a round is live. */
   | { t: 'loadout'; loadout: string[] }
@@ -112,6 +116,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'queue':
     case 'leave':
     case 'ready':
+    case 'name':
+    case 'skin':
     case 'input':
     case 'loadout':
     case 'pose':

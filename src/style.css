@@ -921,7 +921,8 @@ body.in-hub #hud {
  * The armoury board. Like the pad prompt it sits outside #hud, because it is the
  * hub that has to show it; it appears while the body stands at the racks.
  */
-#armoury {
+#armoury,
+#shop {
   position: fixed;
   top: 50%;
   right: 28px;
@@ -937,18 +938,43 @@ body.in-hub #hud {
   user-select: none;
 }
 
-#armoury.hidden {
+#armoury.hidden,
+#shop.hidden {
   display: none;
 }
 
-#armoury .tag {
+/* The shop is the armoury's mirror: the same board, a violet edge. */
+#shop {
+  width: 260px;
+  border-left-color: #b388ff;
+}
+
+#armoury.live,
+#shop.live {
+  pointer-events: auto;
+  /* Above the start screen (z 5) so rows are clickable while the pointer is
+     unlocked; the result screen (z 6) still covers everything. */
+  z-index: 7;
+}
+
+.panel-hint {
+  margin: 9px 0 0;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  line-height: 1.5;
+  color: rgba(244, 241, 232, 0.5);
+}
+
+#armoury .tag,
+#shop .tag {
   margin: 0 0 6px;
   font-size: 9px;
   letter-spacing: 0.3em;
   color: rgba(244, 241, 232, 0.42);
 }
 
-#armoury-head {
+#armoury-head,
+#shop-head {
   margin: 0 0 10px;
   font-size: 10px;
   letter-spacing: 0.14em;
@@ -956,13 +982,15 @@ body.in-hub #hud {
   color: var(--cyan);
 }
 
-#armoury ul {
+#armoury ul,
+#shop ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-#armoury li {
+#armoury li,
+#shop li {
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -972,16 +1000,53 @@ body.in-hub #hud {
   letter-spacing: 0.12em;
 }
 
-#armoury li.locked {
+#armoury li.locked,
+#shop li.locked {
   color: rgba(244, 241, 232, 0.45);
 }
 
-#armoury li.owned .price {
+#armoury li.selected,
+#shop li.selected {
+  background: rgba(77, 230, 255, 0.09);
+  box-shadow: inset 2px 0 0 var(--cyan);
+}
+
+#shop li.selected {
+  background: rgba(179, 136, 255, 0.11);
+  box-shadow: inset 2px 0 0 #b388ff;
+}
+
+#armoury.live li,
+#shop.live li {
+  cursor: pointer;
+}
+
+#armoury li .name,
+#shop li .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#armoury li.owned .price,
+#shop li.owned .price {
   color: var(--cyan);
 }
 
-#armoury li.locked .price {
+#shop li.owned .price {
+  color: #c9a6ff;
+}
+
+#armoury li.locked .price,
+#shop li.locked .price {
   color: var(--red);
+}
+
+#scrap-line {
+  margin: 8px 0 0;
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  color: var(--red-deep);
 }
 
 
@@ -1357,57 +1422,6 @@ body.in-hub #hud {
   cursor: pointer;
   box-shadow: 0 0 26px rgba(255, 47, 77, 0.4);
   transition: transform 100ms ease, box-shadow 120ms ease;
-}
-
-#peer-box.hidden {
-  display: none;
-}
-
-#peer-box {
-  margin-top: 12px;
-  padding: 10px;
-  background: rgba(14, 12, 16, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  border-radius: 3px;
-}
-
-#peer-hint {
-  margin: 0 0 8px;
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  color: rgba(255, 255, 255, 0.63);
-}
-
-#peer-code {
-  width: 100%;
-  box-sizing: border-box;
-  resize: vertical;
-  min-height: 52px;
-  padding: 6px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 9px;
-  line-height: 1.35;
-  color: var(--cyan);
-  background: rgba(0, 0, 0, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 3px;
-}
-
-#peer-next {
-  margin-top: 8px;
-  width: 100%;
-  padding: 8px 10px;
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  color: #08080a;
-  background: var(--cyan);
-  border: 0;
-  border-radius: 3px;
-  cursor: pointer;
-}
-
-#peer-next:hover {
-  filter: brightness(1.08);
 }
 
 #quick-match:hover {

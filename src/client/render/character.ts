@@ -29,6 +29,22 @@ export function paletteForTeam(team: number): TeamPalette {
   return PALETTES[team] ?? PALETTES[0];
 }
 
+/**
+ * Shop skins are palette swaps rather than new models: the same boxy body, a
+ * different paint. STANDARD is absent on purpose, so it follows the team colour.
+ */
+export const SKIN_PALETTES: Record<string, TeamPalette> = {
+  magenta: { base: '#c81f8c', dark: '#700a4c', light: '#ff6ecb', accent: 0xff43c8, visor: 0x140e16 },
+  lime: { base: '#5fbf25', dark: '#2f6610', light: '#a6f05a', accent: 0x9bff3c, visor: 0x101408 },
+  ice: { base: '#3f8fd8', dark: '#1b4c7c', light: '#8fd2ff', accent: 0x5fc8ff, visor: 0x0c1018 },
+  gold: { base: '#d8a52a', dark: '#7d5c0d', light: '#ffe07a', accent: 0xffcc33, visor: 0x181204 },
+};
+
+/** The paint for a player: their bought skin, or their team when standard. */
+export function paletteForStyle(styleId: string | null | undefined, team: number): TeamPalette {
+  return (styleId ? SKIN_PALETTES[styleId] : undefined) ?? paletteForTeam(team);
+}
+
 const HIP_Y = 0.74;
 const SHOULDER_Y = 1.3;
 const HEAD_Y = 1.63;
@@ -65,6 +81,12 @@ export class CharacterView {
   private readonly materials: THREE.Material[] = [];
   private readonly skin: THREE.MeshStandardMaterial;
   private readonly chipMat: THREE.MeshStandardMaterial;
+  private readonly darkMat: THREE.MeshStandardMaterial;
+  private readonly accentMat: THREE.MeshStandardMaterial;
+  private readonly visorMat: THREE.MeshStandardMaterial;
+  /** Name over the head; blank until a caller sets one. */
+  private readonly tag: THREE.Sprite;
+  private tagName = '';
   /** Cosmetic voxel damage: a notch is left behind for every hit taken. */
   private readonly marks: THREE.Mesh[] = [];
   private hitFlash = 0;
@@ -78,6 +100,7 @@ export class CharacterView {
   private idleFor = 0;
   /** Seconds spent fallen; drives the grave plot and the body sinking under. */
   private deadFor = 0;
+  private tagOpacity = 1;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -106,6 +129,9 @@ export class CharacterView {
       roughness: 0.4,
     });
     const visorMat = new THREE.MeshStandardMaterial({ color: palette.visor, roughness: 0.3, metalness: 0.55 });
+    this.darkMat = darkSkin;
+    this.accentMat = accent;
+    this.visorMat = visorMat;
     this.materials.push(skin, darkSkin, accent, visorMat);
 
     const part = (w: number, h: number, d: number, mat: THREE.Material, y: number, x = 0, z = 0): THREE.Mesh => {
@@ -161,6 +187,19 @@ export class CharacterView {
 
     this.root.add(this.body);
 
+    // A camera-facing callsign, drawn once per name into a canvas so no font is
+    // loaded. It hangs over the head and is hidden until a caller gives it a name.
+    const tagCanvas = document.createElement('canvas');
+    tagCanvas.width = 512;
+    tagCanvas.height = 96;
+    this.tag = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(tagCanvas), transparent: true, depthWrite: false }),
+    );
+    this.tag.scale.set(3.4, 0.64, 1);
+    this.tag.position.set(0, 2.32, 0);
+    this.tag.visible = false;
+    this.root.add(this.tag);
+
     if (ghost) {
       for (const mat of this.materials) {
         mat.transparent = true;
@@ -194,6 +233,46 @@ export class CharacterView {
   }
 
   /** Which pose the lobby body holds while it stands still. */
+  /**
+   * The callsign over the head, drawn into a canvas once per name. An empty
+   * name hides the tag; the caller decides who gets one (never yourself).
+   */
+  setName(name: string, accent = 0xffffff): void {
+    const clean = name.trim().slice(0, 12);
+    if (clean === this.tagName) return;
+    this.tagName = clean;
+    const material = this.tag.material as THREE.SpriteMaterial;
+    const old = material.map;
+    if (clean === '') {
+      this.tag.visible = false;
+    } else {
+      material.map = nameTexture(clean, accent);
+      material.needsUpdate = true;
+    }
+    old?.dispose();
+  }
+
+  /** Distance fade, driven by the caller that owns the camera. */
+  setTagOpacity(opacity: number): void {
+    this.tagOpacity = clamp(opacity, 0, 1);
+    (this.tag.material as THREE.SpriteMaterial).opacity = this.tagOpacity;
+    this.tag.visible = this.tagName !== '' && this.tagOpacity > 0.03 && this.wasAlive;
+  }
+
+  /** Repaint this body in another palette; used when a shop skin is equipped. */
+  setPalette(palette: TeamPalette): void {
+    const old = this.skin.map;
+    this.skin.map = bodyTexture(palette.base, palette.dark, palette.light);
+    this.skin.emissive.setHex(palette.accent);
+    this.skin.needsUpdate = true;
+    this.darkMat.color.set(palette.dark);
+    this.chipMat.color.set(palette.dark);
+    this.accentMat.color.setHex(palette.accent);
+    this.accentMat.emissive.setHex(palette.accent);
+    this.visorMat.color.setHex(palette.visor);
+    old?.dispose();
+  }
+
   setPose(id: string): void {
     this.pose = id;
   }
@@ -224,9 +303,11 @@ export class CharacterView {
 
   update(p: PlayerState, dt: number): void {
     if (!p.alive) {
+      this.tag.visible = false;
       this.updateDeath(p, dt);
       return;
     }
+    this.tag.visible = this.tagName !== '' && this.tagOpacity > 0.03;
     if (!this.wasAlive) this.revive(p);
 
     this.root.position.set(p.pos.x, p.pos.y, p.pos.z);
@@ -416,7 +497,31 @@ export class CharacterView {
     this.burial = null;
     disposeTree(this.root);
     for (const mat of this.materials) mat.dispose();
+    const tagMat = this.tag.material as THREE.SpriteMaterial;
+    tagMat.map?.dispose();
+    tagMat.dispose();
   }
+}
+
+/** White callsign over a soft team/skin glow, drawn once into a canvas. */
+function nameTexture(name: string, accent: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const hex = `#${accent.toString(16).padStart(6, '0')}`;
+    ctx.font = 'bold 44px ui-monospace, Menlo, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = hex;
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = '#f5fbff';
+    ctx.fillText(name, canvas.width / 2, canvas.height / 2 + 2);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 /**

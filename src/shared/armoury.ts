@@ -6,14 +6,19 @@ import { GUN_LADDER, isUnlocked, nextUnlock } from './unlocks';
  * every gun, and the floor in front of them is where the prices are read.
  */
 export const ARMOURY = {
-  /** Where a body stands to read the board. */
-  pos: { x: -20.9, y: 0, z: -6 } as Vec3,
+  /**
+   * Where a body stands to read the board: the west wall beside the +z spawn,
+   * far enough from the queue pads (z = 15.4) and the step block at (-19, 13)
+   * to leave the reading ring clear.
+   */
+  pos: { x: -20.9, y: 0, z: 10 } as Vec3,
   /** How close the body has to be, in metres, for the board to come up. */
   radius: 2.6,
   /**
-   * The racks: in front of the wall (its inner face is x = -23) and clear of it,
-   * one gun apart and centred on the reading spot, with the gun itself sitting on
-   * the shelf at `height`. Only the guns that have to be earned go up there.
+   * The racks: in front of the west wall (its inner face is x = -23) and clear of
+   * it, one gun apart and centred on the reading spot, with the gun itself
+   * sitting on the shelf at `height`. Only the guns that have to be earned go up
+   * there. The shop uses the same layout mirrored on the east wall.
    */
   rack: { x: -22.62, spacing: 2, height: 1.32 },
 } as const;

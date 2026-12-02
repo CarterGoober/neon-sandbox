@@ -20,7 +20,19 @@ import {
   burialShot,
   spectateShot,
 } from '../src/shared/camera';
+import { POSES } from '../src/shared/poses';
 import { COUNTDOWN_SECONDS, INTERMISSION_SECONDS, ROUNDS_TO_WIN } from '../src/shared/protocol';
+import {
+  POSE_PRICES,
+  SCRAP_PER_KILL,
+  SCRAP_PER_WIN,
+  SHOP,
+  SKINS,
+  knownSkin,
+  poseOwned,
+  shopAt,
+  shopStock,
+} from '../src/shared/shop';
 import {
   BURIAL_SECONDS,
   BURIAL_TIMING,
@@ -1609,6 +1621,93 @@ function input(partial: Partial<InputFrame>): InputFrame {
       shooter.scoped && gap < 1e-9,
       `scoped ${shooter.scoped}, ${gap.toFixed(4)} m from the eye`,
     );  }
+}
+
+// --- Shop: pricing, grandfathering, skins and the mirrored stations ---
+{
+  const empty = {
+    kills: 0,
+    ownedPoses: [] as string[],
+    ownedSkins: [] as string[],
+    equippedPose: 'ready',
+    equippedSkin: 'standard',
+  };
+  const stock = shopStock(empty);
+  const row = (id: string) => stock.find((entry) => entry.id === id);
+  check(
+    'the shop lists every pose and skin',
+    stock.length === POSES.length + SKINS.length && stock.filter((r) => r.kind === 'skin').length === SKINS.length,
+    `${stock.length} rows`,
+  );
+  check(
+    'ready is free, owned and equipped from the first visit',
+    row('ready')?.price === 0 && row('ready')?.owned === true && row('ready')?.detail === 'EQUIPPED',
+    `${row('ready')?.detail ?? 'missing'}`,
+  );
+  check(
+    'a pose is locked until its scrap price is paid',
+    row('crossed')?.owned === false &&
+      row('crossed')?.price === POSE_PRICES.crossed &&
+      row('crossed')?.detail === `${POSE_PRICES.crossed} SCRAP`,
+    `${row('crossed')?.detail ?? 'missing'}`,
+  );
+  check(
+    'kills already earned still own their pose after the shop arrives',
+    poseOwned(POSES.find((p) => p.id === 'crossed')!, 5, []) === true &&
+      shopStock({ ...empty, kills: 5 }).find((r) => r.id === 'crossed')?.owned === true,
+    '5 kills keeps CROSSED',
+  );
+  check(
+    'a bought pose is owned and selling it again is not possible',
+    shopStock({ ...empty, ownedPoses: ['flex'] }).find((r) => r.id === 'flex')?.owned === true &&
+      shopStock({ ...empty, ownedPoses: ['flex'] }).find((r) => r.id === 'flex')?.price === POSE_PRICES.flex,
+    'FLEX owned at 0 kills',
+  );
+  check(
+    'an owned skin can be equipped and says so',
+    shopStock({ ...empty, ownedSkins: ['gold'], equippedSkin: 'gold' }).find((r) => r.id === 'gold')?.detail ===
+      'EQUIPPED',
+    `${shopStock({ ...empty, ownedSkins: ['gold'], equippedSkin: 'gold' }).find((r) => r.id === 'gold')?.detail}`,
+  );
+  check(
+    'the skin catalogue refuses invented ids and keeps standard free',
+    knownSkin('gold') && !knownSkin('plasma') && SKINS[0]!.id === 'standard' && SKINS[0]!.price === 0,
+    `known ${knownSkin('gold')}, invented ${knownSkin('plasma')}`,
+  );
+  check(
+    'scrap pays per kill and pays a win bonus on top',
+    SCRAP_PER_KILL === 10 && SCRAP_PER_WIN === 40,
+    `${SCRAP_PER_KILL} a kill, ${SCRAP_PER_WIN} a win`,
+  );
+  check(
+    'the shop is mirrored across the hall from the armoury, nearer spawn',
+    SHOP.pos.x === -ARMOURY.pos.x &&
+      SHOP.pos.z === ARMOURY.pos.z &&
+      SHOP.pos.z === 10 &&
+      Math.abs(18.5 - ARMOURY.pos.z) === 8.5 &&
+      Math.hypot(ARMOURY.pos.x, ARMOURY.pos.z - 18.5) <
+        Math.hypot(ARMOURY.pos.x, -6 - 18.5),
+    `shop ${SHOP.pos.x},${SHOP.pos.z} vs armoury ${ARMOURY.pos.x},${ARMOURY.pos.z}`,
+  );
+  check(
+    'the two station radii do not overlap and neither covers a queue pad',
+    !armouryAt(SHOP.pos) &&
+      !shopAt(ARMOURY.pos) &&
+      !shopAt({ x: 1.9, y: 0, z: 15.4 }) &&
+      !armouryAt({ x: -1.9, y: 0, z: 15.4 }),
+    'stations are 41.8 m apart',
+  );
+  const floorArena = createSandboxArena();
+  const clear = (x: number, z: number, y = 1) =>
+    !floorArena.solids.some((solid) => pointInAabb({ x, y, z }, solid));
+  check(
+    'both stations stand on open floor with their racks against the wall',
+    clear(ARMOURY.pos.x, ARMOURY.pos.z) &&
+      clear(SHOP.pos.x, SHOP.pos.z) &&
+      clear(ARMOURY.rack.x, ARMOURY.pos.z, ARMOURY.rack.height) &&
+      clear(SHOP.rack.x, SHOP.pos.z, SHOP.rack.height),
+    'armoury and shop stands and racks are outside every solid',
+  );
 }
 
 let failed = 0;

@@ -79,6 +79,8 @@ interface TestClient {
   errors: string[];
   /** Last roster broadcast received, if any. */
   lobby: LobbyPlayer[] | null;
+  /** Last shared-lobby snapshot, which is where name tags and skins come from. */
+  warmup: Snapshot | null;
   seq: number;
   /** Dead cells as sent with a resume snapshot, if one has arrived. */
   destroyed: number[] | null;
@@ -89,7 +91,7 @@ function connect(
   name: string,
   token?: string,
   ip?: string,
-  options: { queue?: boolean; ready?: boolean } = {},
+  options: { queue?: boolean; ready?: boolean; styleId?: string } = {},
 ): Promise<TestClient> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(
@@ -108,13 +110,19 @@ function connect(
       opponentName: null,
       errors: [],
       lobby: null,
+      warmup: null,
       seq: 0,
       destroyed: null,
     };
     let welcomed = false;
 
     ws.on('open', () => {
-      const hello: ClientMessage = { t: 'hello', name, ...(token ? { token } : {}) };
+      const hello: ClientMessage = {
+        t: 'hello',
+        name,
+        ...(token ? { token } : {}),
+        ...(options.styleId ? { styleId: options.styleId } : {}),
+      };
       ws.send(JSON.stringify(hello));
     });
 
@@ -128,6 +136,7 @@ function connect(
       switch (message.t) {
         case 'welcome':
           client.token = message.token;
+          client.playerId = message.id;
           if (!welcomed) {
             welcomed = true;
             // A watcher only says hello, so it can observe the roster without
@@ -158,6 +167,9 @@ function connect(
           break;
         case 'lobby':
           client.lobby = message.players;
+          break;
+        case 'warmupSnapshot':
+          client.warmup = message.snapshot;
           break;
         case 'error':
           client.errors.push(message.message);
@@ -317,8 +329,64 @@ function me(client: TestClient): import('../src/shared/types').PlayerState | und
 
 const server = await startServer(0);
 try {
-  const alpha = await connect(server.port, 'ALPHA');
-  const bravo = await connect(server.port, 'BRAVO');
+  // --- Presence: names, renames and skins reach the lobby without a duel ---
+  {
+    const watcherA = await connect(server.port, 'WATCH-A', undefined, undefined, { queue: false });
+    const watcherB = await connect(server.port, 'WATCH-B', undefined, undefined, { queue: false });
+    const listed = await until(
+      () =>
+        watcherA.lobby?.some((p) => p.name === 'WATCH-B') === true &&
+        watcherB.lobby?.some((p) => p.name === 'WATCH-A') === true,
+      4000,
+    );
+    check(
+      'the online list carries the callsigns clients actually sent',
+      listed,
+      (watcherA.lobby ?? []).map((p) => p.name).join(', ') || 'no roster',
+    );
+
+    send(watcherB, { t: 'name', name: '  RENAMED\u0000  ' });
+    const renamed = await until(() => watcherA.lobby?.some((p) => p.name === 'RENAMED') === true, 3000);
+    check(
+      'renaming cleans the name and updates the roster without requeueing',
+      renamed && watcherA.lobby?.some((p) => p.name === 'WATCH-B') !== true,
+      (watcherA.lobby ?? []).map((p) => p.name).join(', ') || 'no roster',
+    );
+
+    send(watcherB, { t: 'name', name: ' \t  ' });
+    const blank = await until(() => watcherA.lobby?.some((p) => p.name === 'PLAYER') === true, 3000);
+    check('a blank rename falls back to PLAYER', blank, 'roster shows PLAYER');
+
+    // The shared lobby body is what other clients read the name tag from.
+    const bodyNamed = await until(
+      () => watcherA.warmup?.players.some((p) => p.name === 'RENAMED') === true,
+      3000,
+    );
+    check('a rename reaches the shared lobby body', bodyNamed, 'warmup body renamed');
+
+    send(watcherA, { t: 'skin', styleId: 'plasma' });
+    await wait(250);
+    const refused = watcherA.warmup?.players.find((p) => p.id === watcherA.playerId)?.styleId;
+    check(
+      'an invented skin is refused',
+      refused === 'standard',
+      `styleId ${refused ?? 'missing'}`,
+    );
+
+    send(watcherA, { t: 'skin', styleId: 'gold' });
+    const painted = await until(
+      () => watcherA.warmup?.players.find((p) => p.id === watcherA.playerId)?.styleId === 'gold',
+      3000,
+    );
+    check('a catalogue skin reaches the lobby snapshot', painted, 'styleId gold');
+
+    watcherA.ws.close();
+    watcherB.ws.close();
+    await wait(200);
+  }
+
+  const alpha = await connect(server.port, 'ALPHA', undefined, undefined, { styleId: 'gold' });
+  const bravo = await connect(server.port, 'BRAVO', undefined, undefined, { styleId: 'ice' });
 
   const paired = await until(() => alpha.info !== null && bravo.info !== null, 4000);
   check(
@@ -357,6 +425,11 @@ try {
   // and alpha sees the pick in the snapshots the server sends on. 1v1, so the
   // body alpha is not driving is bravo.
   const other = () => alpha.snapshot?.players.find((p) => p.id !== alpha.playerId);
+  check(
+    'match snapshots carry every callsign, pose and skin',
+    other()?.name === 'BRAVO' && other()?.styleId === 'ice' && other()?.pose === 'ready',
+    `alpha sees ${other()?.name ?? '?'} in ${other()?.styleId ?? '?'}, pose ${other()?.pose ?? '?'}`,
+  );
   const bravoLoadout = other()?.loadout;
   if (bravoLoadout && bravoLoadout.length === 4) {
     const swapped = [...bravoLoadout];

@@ -12,6 +12,10 @@ export interface LocalTransportOptions {
   bots: Array<{ id: string; name: string; team: number }>;
   /** Tier every bot in this practice match plays at. */
   difficulty?: BotDifficulty;
+  /** The armoury's four-slot pick; the starting loadout when omitted. */
+  loadout?: string[];
+  /** The equipped shop skin, painted on the local body. */
+  styleId?: string;
   /** Practice restarts a lost round quickly instead of waiting the full 6 s. */
   intermissionSeconds?: number;
   /**
@@ -43,7 +47,13 @@ export class LocalTransport implements Transport {
     this.localId = options.id;
     this.onOver = options.onOver;
     this.inWarmup = options.warmup === true;
-    this.match.addPlayer({ id: options.id, name: options.name, team: options.team });
+    this.match.addPlayer({
+      id: options.id,
+      name: options.name,
+      team: options.team,
+      loadout: options.loadout,
+      styleId: options.styleId,
+    });
     for (const bot of options.bots) {
       this.match.addPlayer({
         id: bot.id,

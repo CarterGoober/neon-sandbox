@@ -2,27 +2,52 @@ import '../style.css';
 import { createSandboxArena } from '../shared/arena';
 import { createView } from './render/scene';
 import { buildArena } from './render/arena';
-import { CharacterView, paletteForTeam } from './render/character';
+import { CharacterView, paletteForStyle, paletteForTeam } from './render/character';
 import { Effects } from './render/effects';
 import { FirstPersonView } from './render/firstPerson';
 import { Crater, Debris, GRAVEL, RocketView, syncDamage } from './render/damage';
 import { BLAST_CELL_CAP } from '../shared/match';
 import { stationAt } from '../shared/stations';
 import { armouryAt, armouryBoard } from '../shared/armoury';
+import {
+  SCRAP_PER_KILL,
+  SCRAP_PER_WIN,
+  poseOwned,
+  posePrice,
+  shopAt,
+  shopStock,
+  skinById,
+  type ShopRow,
+} from '../shared/shop';
 import { PLAYER_LOADOUT, getWeapon } from '../shared/weapons';
 import { GUN_LADDER, nextGun, nextUnlock } from '../shared/unlocks';
 import { DEFAULT_POSE, POSES, poseById, poseUnlocked } from '../shared/poses';
-import { bankKills, bankWin, banksWin, readKills, readPose, readWins, writePose } from './profile';
+import {
+  addOwnedPose,
+  addOwnedSkin,
+  bankKills,
+  bankScrap,
+  bankWin,
+  banksWin,
+  readKills,
+  readLoadout,
+  readOwnedPoses,
+  readOwnedSkins,
+  readPose,
+  readScrap,
+  readSkin,
+  readWins,
+  spendScrap,
+  writeLoadout,
+  writePose,
+  writeSkin,
+} from './profile';
 import { CHIP_CELLS } from '../shared/destruction';
 import { Hud } from './ui/hud';
 import { InputController } from './input';
 import { LocalTransport } from './net/local';
 import { SocketTransport, type DuelEvents } from './net/socket';
-import { HostTransport } from './net/host';
 import type { BotDifficulty } from '../shared/bots';
-import { GuestTransport } from './net/guest';
-import { hostLink, guestLink, type GuestLink, type HostLink } from './net/webrtc';
-import type { Link } from './net/link';
 import type { MatchResult, Transport } from './net/transport';
 import { GameAudio } from './audio';
 import { aimsDownSights, cameraPose, eyePosition, muzzlePosition } from '../shared/combat';
@@ -46,6 +71,7 @@ import { BUILD_ID } from '../shared/build';
 import { setBurialCue } from './render/burialSequence';
 import { StationViews } from './render/stations';
 import { ArmouryView } from './render/armoury';
+import { ShopView } from './render/shop';
 import { clamp, forwardFromYawPitch, rightFromYaw } from '../shared/math';
 import type { PlayerState, SimEvent, Vec3 } from '../shared/types';
 
@@ -82,6 +108,7 @@ const crater = new Crater(view.scene);
 const rockets = new RocketView(view.scene);
 const stations = new StationViews(view.scene);
 const armoury = new ArmouryView(view.scene);
+const shop = new ShopView(view.scene);
 const hud = new Hud();
 const audio = new GameAudio();
 /** The held gun, which only exists while the sights are up. */
@@ -109,6 +136,12 @@ const stationPrompt = document.getElementById('station-prompt');
 const armouryPanel = document.getElementById('armoury');
 const armouryHead = document.getElementById('armoury-head');
 const armouryRows = document.getElementById('armoury-rows');
+const armouryHint = document.getElementById('armoury-hint');
+const shopPanel = document.getElementById('shop');
+const shopHead = document.getElementById('shop-head');
+const shopRows = document.getElementById('shop-rows');
+const shopHint = document.getElementById('shop-hint');
+const scrapLine = document.getElementById('scrap-line');
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('#difficulty button[data-difficulty]'),
 );
@@ -116,12 +149,6 @@ const formatButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('#format button[data-format]'),
 );
 const callsignInput = document.getElementById('callsign') as HTMLInputElement | null;
-const hostOnlineButton = document.getElementById('host-online') as HTMLButtonElement | null;
-const joinOnlineButton = document.getElementById('join-online') as HTMLButtonElement | null;
-const peerBox = document.getElementById('peer-box');
-const peerCode = document.getElementById('peer-code') as HTMLTextAreaElement | null;
-const peerHint = document.getElementById('peer-hint');
-const peerNextButton = document.getElementById('peer-next') as HTMLButtonElement | null;
 const modeLabel = document.getElementById('mode-label');
 const netStatus = document.getElementById('net-status');
 // The same id /health reports, so a page can say which release it is.
@@ -268,6 +295,9 @@ function writeToken(token: string): void {
 function applyScreen(): void {
   if (!startScreen) return;
   startScreen.classList.toggle('hidden', input.isLocked || showingResult);
+  const panelsLive = !input.isLocked;
+  armouryPanel?.classList.toggle('live', panelsLive && !armouryPanel.classList.contains('hidden'));
+  shopPanel?.classList.toggle('live', panelsLive && !shopPanel.classList.contains('hidden'));
   lobbyBox?.classList.toggle('searching', lobbyState === 'searching');
   show(lobbyBox, lobbyState === 'lobby' || lobbyState === 'searching');
   show(queueCancelButton, lobbyState === 'searching');
@@ -349,6 +379,8 @@ window.addEventListener('keydown', (event) => {
 // pointer is locked, which is when the pads are used at all.
 window.addEventListener('keydown', (event) => {
   if (event.code !== 'KeyE' || event.repeat || !input.isLocked) return;
+  // At a station the same key belongs to the open panel, not to a queue pad.
+  if (stationPanelOpen()) return;
   queueAtStation();
 });
 
@@ -428,8 +460,28 @@ view.scene.add(hubView.root);
  */
 let kills = readKills();
 let pose = poseById(readPose());
-if (!poseUnlocked(pose, kills)) pose = poseById(DEFAULT_POSE);
+if (!poseOwned(pose, kills, readOwnedPoses())) pose = poseById(DEFAULT_POSE);
 hubView.setPose(pose.id);
+
+/** Shop state: the balance, what has been bought, and the equipped skin. */
+let scrap = readScrap();
+let ownedPoses = readOwnedPoses();
+let ownedSkins = readOwnedSkins();
+let skinId = skinById(readSkin()).id;
+if (skinId !== 'standard' && !ownedSkins.includes(skinId)) {
+  // A skin the catalogue no longer owns falls back rather than painting a body
+  // nobody else can identify.
+  skinId = 'standard';
+  writeSkin(skinId);
+}
+hubView.setPalette(paletteForStyle(skinId, 0));
+
+/** The four-slot loadout the armoury sets; applied when the next match starts. */
+let armouryLoadout = readLoadout() ?? [...PLAYER_LOADOUT];
+/** Station row selection, kept here so a repaint does not lose the cursor. */
+let armouryIndex = 0;
+let shopIndex = 0;
+let armourySlot = 0;
 /** Stand-in body while the shared warmup has not answered yet. */
 const HUB_IDLE = idlePlayer('hub', 'YOU', hubPad.pos, hubPad.yaw);
 
@@ -440,6 +492,8 @@ const HUB_IDLE = idlePlayer('hub', 'YOU', hubPad.pos, hubPad.yaw);
  */
 const GHOST_LIMIT = 3;
 const hubBodies = new Map<string, CharacterView>();
+/** Skin each lobby ghost is currently painted in. */
+const hubStyles = new Map<string, string>();
 
 function syncHubBodies(states: PlayerState[], selfId: string, dt: number): void {
   const kept = new Set<string>();
@@ -447,12 +501,19 @@ function syncHubBodies(states: PlayerState[], selfId: string, dt: number): void 
     if (state.id === selfId || kept.size >= GHOST_LIMIT) continue;
     kept.add(state.id);
     let body = hubBodies.get(state.id);
+    const palette = paletteForStyle(state.styleId, 1);
     if (!body) {
-      body = new CharacterView(view.scene, paletteForTeam(1), arena, true, true);
+      body = new CharacterView(view.scene, palette, arena, true, true);
       view.scene.add(body.root);
       hubBodies.set(state.id, body);
+      hubStyles.set(state.id, state.styleId ?? 'standard');
+    } else if (hubStyles.get(state.id) !== (state.styleId ?? 'standard')) {
+      hubStyles.set(state.id, state.styleId ?? 'standard');
+      body.setPalette(palette);
     }
     if (typeof state.pose === 'string') body.setPose(state.pose);
+    body.setName(state.name, palette.accent);
+    body.setTagOpacity(1);
     body.update(state, dt);
   }
   for (const [id, body] of hubBodies) {
@@ -460,6 +521,7 @@ function syncHubBodies(states: PlayerState[], selfId: string, dt: number): void 
     view.scene.remove(body.root);
     body.dispose();
     hubBodies.delete(id);
+    hubStyles.delete(id);
   }
 }
 
@@ -513,27 +575,43 @@ function startHubWalk(): void {
 }
 
 const characterViews = new Map<string, CharacterView>();
+/** Skin each body was last painted in, so a repaint only happens on a change. */
+const characterStyles = new Map<string, string>();
 
 function syncViews(states: PlayerState[], dt: number, selfId: string): void {
   const present = new Set<string>();
   for (const state of states) {
     present.add(state.id);
     let cv = characterViews.get(state.id);
+    const palette = paletteForStyle(state.styleId, state.team);
     if (!cv) {
-      cv = new CharacterView(view.scene, paletteForTeam(state.team), arena);
+      cv = new CharacterView(view.scene, palette, arena);
       view.scene.add(cv.root);
       characterViews.set(state.id, cv);
+      characterStyles.set(state.id, state.styleId ?? 'standard');
+    } else if (characterStyles.get(state.id) !== (state.styleId ?? 'standard')) {
+      // Someone bought or equipped a skin mid-lobby; repaint rather than rebuild.
+      characterStyles.set(state.id, state.styleId ?? 'standard');
+      cv.setPalette(palette);
     }
     // The local body's pose is the one this tab just equipped; a snapshot that
     // has not caught up yet must not flip it back.
     if (typeof state.pose === 'string' && state.id !== selfId) cv.setPose(state.pose);
+    // Your own name never floats in front of your own lens.
+    cv.setName(state.id === selfId ? '' : state.name, palette.accent);
     cv.update(state, dt);
+    const reach = Math.hypot(
+      state.pos.x - view.camera.position.x,
+      state.pos.z - view.camera.position.z,
+    );
+    cv.setTagOpacity(clamp(1 - (reach - 12) / 18, 0, 1));
   }
   for (const [id, cv] of characterViews) {
     if (present.has(id)) continue;
     view.scene.remove(cv.root);
     cv.dispose();
     characterViews.delete(id);
+    characterStyles.delete(id);
   }
 }
 
@@ -653,8 +731,14 @@ function showResult(result: MatchResult): void {
   // players will earn them, so unlike wins they bank there too. Poses are
   // cosmetic; the gun ladder still only pays for a real win.
   const beforeKills = kills;
+  let earnedScrap = 0;
   if (first && me) {
     kills = bankKills(me.kills);
+    earnedScrap = me.kills * SCRAP_PER_KILL + (banksWin(won, practice, result.reason) ? SCRAP_PER_WIN : 0);
+    if (earnedScrap > 0) {
+      scrap = bankScrap(earnedScrap);
+      renderScrap();
+    }
     if (kills !== beforeKills) renderPoses();
   }
   showingResult = true;
@@ -667,11 +751,12 @@ function showResult(result: MatchResult): void {
     (option) => !poseUnlocked(option, beforeKills) && poseUnlocked(option, kills),
   );
   const unlockText = unlockLine(won, wins > before, practice);
-  if (resultUnlock) {
-    resultUnlock.textContent = openedPose
-      ? `${unlockText ? `${unlockText} · ` : ''}${openedPose.name} POSE`
-      : unlockText;
-  }
+  const parts = [
+    unlockText,
+    openedPose ? `${openedPose.name} POSE` : '',
+    earnedScrap > 0 ? `+${earnedScrap} SCRAP` : '',
+  ].filter(Boolean);
+  if (resultUnlock) resultUnlock.textContent = parts.join(' · ');
   show(resultScreen, true);
   applyScreen();
 }
@@ -679,7 +764,6 @@ function showResult(result: MatchResult): void {
 function leaveToLobby(): void {
   transport?.dispose();
   transport = null;
-  closePeer();
   clearViews();
   hideResult();
   lobbyState = 'lobby';
@@ -700,6 +784,8 @@ function startPractice(): void {
     id: 'local',
     name: 'YOU',
     team: 0,
+    loadout: armouryLoadout,
+    styleId: skinId,
     // 1v1 is the learning format: one opponent, no teammate to wait on, and a
     // lost round is back in about three seconds instead of the full intermission.
     bots:
@@ -747,6 +833,26 @@ function callsign(): string {
   return (callsignInput?.value ?? '').trim().slice(0, 12) || 'PLAYER';
 }
 
+/**
+ * The roster used to learn a name only when its owner queued, so typing a
+ * callsign left the list showing PLAYER. Renaming is now a live message, debounced
+ * so every keystroke does not cross the wire.
+ */
+let renameTimer: number | null = null;
+function sendRename(): void {
+  if (renameTimer !== null) {
+    window.clearTimeout(renameTimer);
+    renameTimer = null;
+  }
+  if (transport instanceof SocketTransport) transport.setName(callsign());
+}
+
+callsignInput?.addEventListener('input', () => {
+  if (renameTimer !== null) window.clearTimeout(renameTimer);
+  renameTimer = window.setTimeout(sendRename, 250);
+});
+callsignInput?.addEventListener('change', sendRename);
+
 function duelEvents(): DuelEvents {
   return {
     onStatus: (text) => {
@@ -771,6 +877,9 @@ function duelEvents(): DuelEvents {
     },
     onLobby: (players) => renderLobby(players),
     onMatch: (info) => {
+      // The armoury's four-slot pick rides in with the count-in: the server only
+      // accepts a loadout before the round goes live.
+      if (transport instanceof SocketTransport) transport.setLoadout(armouryLoadout);
       // The match owns the queue now; a stale READY button must not come back.
       queueReady = false;
       applyReady();
@@ -823,7 +932,13 @@ function startDuel(readyNow = false): void {
     return;
   }
 
-  const next = new SocketTransport({ arena, name: callsign(), token: readToken(), events: duelEvents() });
+  const next = new SocketTransport({
+    arena,
+    name: callsign(),
+    styleId: skinId,
+    token: readToken(),
+    events: duelEvents(),
+  });
   activate(next);
   ask(next);
 }
@@ -833,16 +948,128 @@ function startDuel(readyNow = false): void {
  * already yours. Built from the shared ladder, so it cannot drift from the
  * picker in the break.
  */
+/** The four slots, named, for the armoury header. */
+function loadoutLine(): string {
+  return armouryLoadout.map((id, index) => `${index + 1} ${getWeapon(id)?.name ?? id}`).join(' · ');
+}
+
+/** True while a station panel is up; E then belongs to the panel, not a pad. */
+function stationPanelOpen(): boolean {
+  return (
+    (armouryPanel !== null && !armouryPanel.classList.contains('hidden')) ||
+    (shopPanel !== null && !shopPanel.classList.contains('hidden'))
+  );
+}
+
+/**
+ * The armoury board: one row per gun with its price or the fact that it is
+ * already yours. Rows are selectable: arrows move, 1-4 pick the slot, E puts the
+ * gun in it, so the wall is something you use rather than something you read.
+ */
 function renderArmoury(open: boolean): void {
   show(armouryPanel, open);
+  armouryPanel?.classList.toggle('live', open && !input.isLocked);
   if (!open) return;
   const board = armouryBoard(wins);
-  if (armouryHead) armouryHead.textContent = board.headline;
+  if (armouryHead) {
+    const slotName = getWeapon(armouryLoadout[armourySlot] ?? '')?.name ?? '—';
+    armouryHead.textContent = `${board.headline} · SLOT ${armourySlot + 1}: ${slotName}`;
+  }
   if (!armouryRows) return;
+  armouryIndex = Math.min(armouryIndex, board.rows.length - 1);
   armouryRows.replaceChildren(
-    ...board.rows.map((row) => {
+    ...board.rows.map((row, index) => {
       const item = document.createElement('li');
-      item.className = row.owned ? 'owned' : 'locked';
+      item.className = `${row.owned ? 'owned' : 'locked'}${index === armouryIndex ? ' selected' : ''}`;
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = row.name;
+      const price = document.createElement('span');
+      price.className = 'price';
+      const slot = armouryLoadout.indexOf(row.id);
+      price.textContent = slot >= 0 ? `SLOT ${slot + 1}` : row.detail;
+      item.append(name, price);
+      item.addEventListener('click', (event) => {
+        event.stopPropagation();
+        armouryIndex = index;
+        equipSelectedGun();
+      });
+      return item;
+    }),
+  );
+  if (armouryHint) {
+    armouryHint.textContent = `LOADOUT ${loadoutLine()} · ↑↓ ROW · 1-4 SLOT · E EQUIP · WALK AWAY TO CLOSE`;
+  }
+}
+
+/** Put the selected, owned gun into the chosen slot, swapping if it is elsewhere. */
+function equipSelectedGun(): void {
+  const board = armouryBoard(wins);
+  const row = board.rows[armouryIndex];
+  if (!row) return;
+  // Slots 3 and 4 are the blade and the medkit. The match fixes what each slot
+  // is for, so a gun can only take one of the two gun slots.
+  const slotKind = getWeapon(armouryLoadout[armourySlot] ?? '')?.slotKind;
+  if (slotKind !== 'gun') {
+    setStatus(`SLOT ${armourySlot + 1} IS THE ${slotKind === 'melee' ? 'BLADE' : 'MEDKIT'} SLOT · GUNS GO IN 1-2`);
+    return;
+  }
+  if (!row.owned) {
+    setStatus(`${row.name} · ${row.detail} · WINS UNLOCK IT`);
+    return;
+  }
+  if (armouryLoadout[armourySlot] === row.id) {
+    setStatus(`${row.name} IS ALREADY IN SLOT ${armourySlot + 1}`);
+    return;
+  }
+  const next = [...armouryLoadout];
+  const elsewhere = next.indexOf(row.id);
+  // A gun only fits once: swapping keeps the four slots unique, and the tube is
+  // just another gun here, so the match's one-tube rule is never broken.
+  if (elsewhere >= 0) next[elsewhere] = next[armourySlot]!;
+  next[armourySlot] = row.id;
+  armouryLoadout = next;
+  writeLoadout(next);
+  // Applies now if the match is in its count-in or break; otherwise it is the
+  // loadout the next match starts with.
+  transport?.setLoadout(next);
+  setStatus(`${row.name} → SLOT ${armourySlot + 1}`);
+  audio.ui();
+  renderArmoury(true);
+}
+
+/** Everything the shop sells, priced against this tab's kills and purchases. */
+function currentShopRows(): ShopRow[] {
+  return shopStock({
+    kills,
+    ownedPoses,
+    ownedSkins,
+    equippedPose: pose.id,
+    equippedSkin: skinId,
+  });
+}
+
+function renderScrap(): void {
+  if (scrapLine) scrapLine.textContent = `SCRAP ${scrap} · ${kills} ${kills === 1 ? 'KILL' : 'KILLS'}`;
+  if (shopHead && shopPanel && !shopPanel.classList.contains('hidden')) {
+    shopHead.textContent = `${scrap} SCRAP · ${kills} ${kills === 1 ? 'KILL' : 'KILLS'}`;
+  }
+}
+
+/** The shop board: poses and skins, selectable, bought or equipped with E. */
+function renderShop(open: boolean): void {
+  show(shopPanel, open);
+  shopPanel?.classList.toggle('live', open && !input.isLocked);
+  if (!open) return;
+  const rows = currentShopRows();
+  if (shopHead) shopHead.textContent = `${scrap} SCRAP · ${kills} ${kills === 1 ? 'KILL' : 'KILLS'}`;
+  if (!shopRows) return;
+  shopIndex = Math.min(shopIndex, rows.length - 1);
+  shopRows.replaceChildren(
+    ...rows.map((row, index) => {
+      const item = document.createElement('li');
+      item.className = `${row.owned ? 'owned' : 'locked'}${index === shopIndex ? ' selected' : ''}`;
+      item.dataset.kind = row.kind;
       const name = document.createElement('span');
       name.className = 'name';
       name.textContent = row.name;
@@ -850,10 +1077,102 @@ function renderArmoury(open: boolean): void {
       price.className = 'price';
       price.textContent = row.detail;
       item.append(name, price);
+      item.addEventListener('click', (event) => {
+        event.stopPropagation();
+        shopIndex = index;
+        buyOrEquipShop();
+      });
       return item;
     }),
   );
+  if (shopHint) shopHint.textContent = '↑↓ ROW · E BUY OR EQUIP · WALK AWAY TO CLOSE';
 }
+
+/** Buy the selected row (when it has a price) or equip it (when it is owned). */
+function buyOrEquipShop(): void {
+  const row = currentShopRows()[shopIndex];
+  if (!row) return;
+  if (row.equipped) {
+    setStatus(`${row.name} IS ALREADY EQUIPPED`);
+    return;
+  }
+  if (!row.owned) {
+    const short = row.price - scrap;
+    if (short > 0) {
+      setStatus(`NEED ${short} MORE SCRAP · ${row.name} COSTS ${row.price}`);
+      return;
+    }
+    if (!spendScrap(row.price)) return;
+    if (row.kind === 'pose') {
+      addOwnedPose(row.id);
+      ownedPoses = readOwnedPoses();
+    } else {
+      addOwnedSkin(row.id);
+      ownedSkins = readOwnedSkins();
+    }
+    scrap = readScrap();
+    setStatus(`BOUGHT ${row.name} · ${row.price} SCRAP`);
+    audio.ui();
+  } else {
+    setStatus(`EQUIPPED ${row.name}`);
+    audio.ui();
+  }
+  if (row.kind === 'pose') equipPose(row.id);
+  else equipSkin(row.id);
+  renderScrap();
+  renderShop(true);
+}
+
+function equipSkin(id: string): void {
+  skinId = skinById(id).id;
+  writeSkin(skinId);
+  hubView.setPalette(paletteForStyle(skinId, 0));
+  transport?.setSkin?.(skinId);
+  audio.ui();
+  renderShop(true);
+}
+
+// Station keys: arrows move the row, 1-4 chooses the armoury slot, E/Enter acts.
+window.addEventListener('keydown', (event) => {
+  if (event.repeat || !stationPanelOpen()) return;
+  // A callsign being typed owns its keys: digits and Enter are not shop input.
+  const target = event.target;
+  if (target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+    return;
+  }
+  const atShop = shopPanel !== null && !shopPanel.classList.contains('hidden');
+  const atArmoury = armouryPanel !== null && !armouryPanel.classList.contains('hidden');
+  if (event.code === 'ArrowUp' || event.code === 'ArrowDown') {
+    event.preventDefault();
+    const delta = event.code === 'ArrowUp' ? -1 : 1;
+    if (atShop) {
+      const count = currentShopRows().length;
+      shopIndex = (shopIndex + delta + count) % count;
+      renderShop(true);
+    } else if (atArmoury) {
+      const count = armouryBoard(wins).rows.length;
+      armouryIndex = (armouryIndex + delta + count) % count;
+      renderArmoury(true);
+    }
+    audio.ui();
+    return;
+  }
+  if (atArmoury && event.code.startsWith('Digit')) {
+    const slot = Number.parseInt(event.code.slice(5), 10) - 1;
+    if (slot >= 0 && slot < armouryLoadout.length) {
+      event.preventDefault();
+      armourySlot = slot;
+      renderArmoury(true);
+      audio.ui();
+      return;
+    }
+  }
+  if (event.code === 'KeyE' || event.code === 'Enter' || event.code === 'NumpadEnter') {
+    event.preventDefault();
+    if (atShop) buyOrEquipShop();
+    else if (atArmoury) equipSelectedGun();
+  }
+});
 
 /**
  * Queue for whatever pad the body is on. The format comes from the pad, not the
@@ -870,174 +1189,6 @@ function queueAtStation(): void {
   audio.ensure();
   startDuel(true);
 }
-
-// --- peer-to-peer duel ---------------------------------------------------
-// Two browsers connect directly over WebRTC. The deployed build has no
-// signalling service, so the invite and reply codes travel by hand; once the
-// channel is open, the host's tab is the authority.
-
-type PeerStage = 'idle' | 'host-code' | 'host-wait' | 'join-code' | 'join-ready';
-
-let peerStage: PeerStage = 'idle';
-let hostSession: HostLink | null = null;
-let guestSession: GuestLink | null = null;
-let guestOpen: Promise<Link> | null = null;
-
-/** Hide the exchange box without touching a connection that is already live. */
-function resetPeerUi(): void {
-  peerStage = 'idle';
-  show(peerBox, false);
-  if (peerCode) peerCode.value = '';
-}
-
-/** Drop any half-finished invite, e.g. when backing out to the lobby. */
-function closePeer(): void {
-  hostSession?.close();
-  guestSession?.close();
-  hostSession = null;
-  guestSession = null;
-  guestOpen = null;
-  resetPeerUi();
-}
-
-function showPeer(hint: string, code: string, action: string): void {
-  show(peerBox, true);
-  if (peerHint) peerHint.textContent = hint;
-  if (peerCode) peerCode.value = code;
-  if (peerNextButton) peerNextButton.textContent = action;
-}
-
-function startHosting(): void {
-  closePeer();
-  hideResult();
-  peerStage = 'host-code';
-  setStatus('CREATING INVITE…');
-  setNet('PEER TO PEER');
-  hostSession = hostLink();
-  hostSession.code
-    .then((code) => {
-      showPeer('Send this invite to your opponent, then paste their reply here.', code, 'CONNECT');
-      setStatus('INVITE READY');
-    })
-    .catch((error: Error) => setStatus(`ERROR · ${error.message}`));
-}
-
-function startJoining(): void {
-  closePeer();
-  hideResult();
-  peerStage = 'join-code';
-  setStatus('PASTE YOUR INVITE');
-  setNet('PEER TO PEER');
-  showPeer('Paste the invite your opponent sent you.', '', 'READ INVITE');
-}
-
-function startHostMatch(link: Link): void {
-  const next = new HostTransport({
-    arena,
-    name: callsign(),
-    opponent: 'OPPONENT',
-    link,
-    onStatus: (text) => setNet(text),
-    onOver: (result) => showResult(result),
-  });
-  resetPeerUi();
-  hostSession = null;
-  guestSession = null;
-  guestOpen = null;
-  activate(next);
-  if (modeLabel) modeLabel.textContent = 'ONLINE DUEL';
-  setStatus('MATCH STARTED');
-  setNet('PEER · YOU ARE HOST');
-  seedAim();
-  audio.ensure();
-  input.requestLock();
-}
-
-function startGuestMatch(link: Link): void {
-  const next = new GuestTransport({
-    arena,
-    name: callsign(),
-    link,
-    onStatus: (text) => setNet(text),
-    onOver: (result) => showResult(result),
-  });
-  resetPeerUi();
-  hostSession = null;
-  guestSession = null;
-  guestOpen = null;
-  activate(next);
-  if (modeLabel) modeLabel.textContent = 'ONLINE DUEL';
-  setStatus('MATCH STARTED');
-  setNet('PEER · GUEST');
-  seedAim();
-  audio.ensure();
-  input.requestLock();
-}
-
-async function peerNext(): Promise<void> {
-  const code = (peerCode?.value ?? '').trim();
-
-  if (peerStage === 'host-code' && hostSession) {
-    if (!code) {
-      setStatus('PASTE YOUR OPPONENT’S REPLY FIRST');
-      return;
-    }
-    peerStage = 'host-wait';
-    setStatus('CONNECTING…');
-    try {
-      const link = await hostSession.accept(code);
-      startHostMatch(link);
-    } catch (error) {
-      peerStage = 'host-code';
-      setStatus(`ERROR · ${(error as Error).message}`);
-    }
-    return;
-  }
-
-  if (peerStage === 'join-code') {
-    if (!code) {
-      setStatus('PASTE AN INVITE FIRST');
-      return;
-    }
-    setStatus('READING INVITE…');
-    const session = guestLink(code);
-    guestSession = session;
-    try {
-      const reply = await session.code;
-      guestOpen = session.link;
-      peerStage = 'join-ready';
-      showPeer('Send this reply back to the host, then drop in.', reply, 'DROP IN');
-      setStatus('REPLY READY');
-    } catch (error) {
-      setStatus(`ERROR · ${(error as Error).message}`);
-    }
-    return;
-  }
-
-  if (peerStage === 'join-ready' && guestOpen) {
-    setStatus('WAITING FOR HOST…');
-    try {
-      startGuestMatch(await guestOpen);
-    } catch (error) {
-      setStatus(`ERROR · ${(error as Error).message}`);
-    }
-  }
-}
-
-hostOnlineButton?.addEventListener('click', (event) => {
-  event.stopPropagation();
-  startHosting();
-});
-
-joinOnlineButton?.addEventListener('click', (event) => {
-  event.stopPropagation();
-  startJoining();
-});
-
-peerNextButton?.addEventListener('click', (event) => {
-  event.stopPropagation();
-  void peerNext();
-});
 
 /**
  * No server answered on `/ws`, so the lobby has nothing to put a body in it.
@@ -1057,6 +1208,7 @@ function startOfflineLobby(): void {
     team: 0,
     bots: [],
     warmup: true,
+    styleId: skinId,
   });
   activate(next);
   lobbyState = 'lobby';
@@ -1079,6 +1231,7 @@ function openLobby(): void {
   const next = new SocketTransport({
     arena,
     name: callsign(),
+    styleId: skinId,
     token,
     resume: token !== null,
     events: duelEvents(),
@@ -1134,20 +1287,25 @@ function renderPoses(): void {
   if (!posesRow) return;
   for (const old of posesRow.querySelectorAll('button')) old.remove();
   for (const option of POSES) {
-    const unlocked = poseUnlocked(option, kills);
+    const owned = poseOwned(option, kills, ownedPoses);
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.pose = option.id;
     button.classList.toggle('selected', option.id === pose.id);
     button.setAttribute('aria-pressed', String(option.id === pose.id));
-    button.disabled = !unlocked;
     const name = document.createElement('b');
     name.textContent = option.name;
     const cost = document.createElement('span');
-    cost.textContent = unlocked ? 'OWNED' : `${option.unlockKills} KILLS`;
+    // Locked poses are not dead buttons: pressing one sends the player to the
+    // shop prompt instead of pretending the row does nothing.
+    cost.textContent = owned ? 'OWNED' : `${posePrice(option)} SCRAP`;
     button.append(name, cost);
     button.addEventListener('click', (event) => {
       event.stopPropagation();
+      if (!owned) {
+        setStatus('BUY IT IN THE SHOP BY THE EAST WALL');
+        return;
+      }
       equipPose(option.id);
     });
     posesRow.append(button);
@@ -1156,16 +1314,18 @@ function renderPoses(): void {
 
 function equipPose(id: string): void {
   const next = poseById(id);
-  if (!poseUnlocked(next, kills)) return;
+  if (!poseOwned(next, kills, ownedPoses)) return;
   pose = next;
   writePose(next.id);
   hubView.setPose(next.id);
   transport?.setPose(next.id);
   audio.ui();
   renderPoses();
+  if (shopPanel && !shopPanel.classList.contains('hidden')) renderShop(true);
 }
 
 renderPoses();
+renderScrap();
 
 for (const button of formatButtons) {
   button.addEventListener('click', (event) => {
@@ -1292,8 +1452,9 @@ let lastFrame = performance.now();
 let lastInHub: boolean | null = null;
 /** Last pad prompt drawn, so the DOM is only touched when it changes. */
 let lastPrompt: string | null = null;
-/** Whether the armoury board is already up. */
+/** Whether each station board is already up. */
 let lastArmoury = false;
+let lastShop = false;
 /** Countdown number already announced, so each beat is sounded once. */
 let countdownBeat = 0;
 
@@ -1341,11 +1502,25 @@ function frame(nowMs: number): void {
   // the racks, and the wall itself repaints only when a win moves the ladder.
   armoury.setVisible(inHub);
   armoury.sync(wins);
-  const atArmoury =
-    local !== null && (active?.inWarmup ?? false) && armouryAt(local.pos);
+  shop.setVisible(inHub);
+  shop.sync(currentShopRows());
+  const atStation = local !== null && (active?.inWarmup ?? false);
+  const atArmoury = atStation && armouryAt(local.pos);
   if (atArmoury !== lastArmoury) {
     lastArmoury = atArmoury;
     renderArmoury(atArmoury);
+  }
+  const atShop = atStation && shopAt(local.pos);
+  if (atShop !== lastShop) {
+    lastShop = atShop;
+    renderShop(atShop);
+  }
+  // Leaving the hub closes both boards; nothing should hang over a duel.
+  if (!inHub && (lastArmoury || lastShop)) {
+    lastArmoury = false;
+    lastShop = false;
+    renderArmoury(false);
+    renderShop(false);
   }
 
   if (inMatch) syncViews(states, dt, active?.localId ?? '');

@@ -20,6 +20,7 @@ import {
 import type { InputFrame } from '../src/shared/types';
 import { Room, type RoomPeer } from './room';
 import { Warmup } from './warmup';
+import { knownSkin } from '../src/shared/shop';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -44,6 +45,8 @@ interface Session extends RoomPeer {
   format: MatchFormat;
   /** Equipped lobby pose: kept here so it survives a rejoin and a new duel. */
   pose: string;
+  /** Equipped skin id: also kept for the next duel's body. */
+  styleId: string;
 }
 
 /** Players one room holds for each format. */
@@ -210,7 +213,7 @@ export function startServer(
     ws.send(JSON.stringify(message));
   };
 
-  const makeSession = (token: string, name: string, ip: string): Session => {
+  const makeSession = (token: string, name: string, ip: string, styleId: string): Session => {
     const playerId = `p_${randomBytes(6).toString('hex')}`;
     const session: Session = {
       token,
@@ -224,6 +227,7 @@ export function startServer(
       ready: false,
       format: '1v1',
       pose: 'ready',
+      styleId: knownSkin(styleId) ? styleId : 'standard',
       send: (message: ServerMessage) => send(session.ws, message),
     };
     byToken.set(token, session);
@@ -534,6 +538,8 @@ export function startServer(
           session = existing;
           session.ws = ws;
           session.name = cleanName(message.name);
+          if (knownSkin(message.styleId)) session.styleId = message.styleId;
+          else warmup.setStyle(session.playerId, session.styleId);
           session.send({
             t: 'welcome',
             version: PROTOCOL_VERSION,
@@ -551,7 +557,12 @@ export function startServer(
           return;
         }
 
-        session = makeSession(randomBytes(16).toString('hex'), cleanName(message.name), ip);
+        session = makeSession(
+          randomBytes(16).toString('hex'),
+          cleanName(message.name),
+          ip,
+          typeof message.styleId === 'string' ? message.styleId : 'standard',
+        );
         session.ws = ws;
         session.send({
           t: 'welcome',
@@ -589,6 +600,26 @@ export function startServer(
           leaveQueue(session);
           broadcastLobby();
           break;
+        case 'name': {
+          // Renaming is a lobby act: a duel's roster is fixed for the match, so a
+          // live room keeps the name it started with.
+          if (session.room) break;
+          const next = cleanName(message.name);
+          if (next === session.name) break;
+          session.name = next;
+          warmup.setName(session.playerId, next);
+          broadcastLobby();
+          break;
+        }
+        case 'skin': {
+          // Cosmetic and validated here, not in the browser: only catalogue ids
+          // ever reach a snapshot other players render.
+          if (!knownSkin(message.styleId)) break;
+          session.styleId = message.styleId;
+          if (session.room) session.room.match.setStyle(session.playerId, message.styleId);
+          else warmup.setStyle(session.playerId, session.styleId);
+          break;
+        }
         case 'ready':
           // Readiness only means something while waiting: a session already in a
           // room is playing, and one that never queued has nothing to be ready for.
