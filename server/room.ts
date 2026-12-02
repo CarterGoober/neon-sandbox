@@ -29,6 +29,7 @@ function idleFrame(yaw: number, pitch: number): InputFrame {
     jump: false,
     slide: false,
     fire: false,
+    aim: false,
     reload: false,
     slot: null,
   };

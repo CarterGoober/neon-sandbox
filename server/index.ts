@@ -152,6 +152,7 @@ function sanitizeInput(raw: unknown): InputFrame | null {
     jump: f.jump === true,
     slide: f.slide === true,
     fire: f.fire === true,
+    aim: f.aim === true,
     reload: f.reload === true,
     slot,
   };

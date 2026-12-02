@@ -42,6 +42,8 @@ export class Hud {
   private loadoutKey = '';
   private hitmarkerEl = must('hitmarker');
   private crosshair = must('crosshair');
+  private scopeZoom = must('scope-zoom');
+  private scoped = false;
   private slideFill = must('slide-fill');
   private slideMeter = must('slide-meter');
   private vignette = must('vignette');
@@ -247,6 +249,18 @@ export class Hud {
     this.hitTimer = window.setTimeout(() => {
       this.hitmarkerEl.classList.remove('show', 'kill');
     }, 140);
+  }
+
+  /**
+   * Sights state for the lens overlay. `zoom` is the hip-fire FOV over the live
+   * one, so the readout names the lens that is actually on screen.
+   */
+  setScope(on: boolean, zoom: number): void {
+    if (on !== this.scoped) {
+      this.scoped = on;
+      document.body.classList.toggle('scoped', on);
+    }
+    if (on) this.scopeZoom.textContent = `${zoom.toFixed(1)}×`;
   }
 
   onShoot(): void {

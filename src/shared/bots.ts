@@ -16,6 +16,7 @@ function idleInput(p: PlayerState, seq: number): InputFrame {
     jump: false,
     slide: false,
     fire: false,
+    aim: false,
     reload: false,
     slot: null,
   };
@@ -493,6 +494,7 @@ export class BotBrain {
       jump,
       slide,
       fire,
+      aim: false,
       reload,
       slot: choice.slot !== self.activeSlot ? choice.slot : null,
     };

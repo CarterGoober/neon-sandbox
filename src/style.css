@@ -238,6 +238,127 @@ canvas#game {
   transform: scale(1.45);
 }
 
+/* ------------------------------------------------------------- body cam scope */
+/*
+ * Right mouse brings the sights up: the frame narrows to a lens and a thin
+ * reticle, and the gun comes up under it. The lens is circular at every window
+ * size because the tunnel is sized in vmin.
+ */
+#scope {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 80ms linear;
+}
+
+body.scoped #scope {
+  opacity: 1;
+}
+
+/* The hip-fire arms belong to the shoulder camera; the lens draws its own.
+   The hitmarker inside #crosshair stays, because a hit still has to read. */
+body.scoped #crosshair .ch {
+  opacity: 0;
+}
+
+#scope .lens {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(6, 10, 12, 0) 26vmin,
+    rgba(6, 10, 12, 0.18) 38vmin,
+    rgba(4, 7, 9, 0.82) 54vmin,
+    #010203 64vmin
+  );
+}
+
+#scope .reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 40vmin;
+  height: 40vmin;
+  transform: translate(-50%, -50%);
+}
+
+#scope .reticle i {
+  position: absolute;
+  background: rgba(226, 242, 255, 0.5);
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.7);
+}
+
+#scope .reticle .hl,
+#scope .reticle .hr {
+  top: 50%;
+  width: 44%;
+  height: 1px;
+}
+
+#scope .reticle .hl {
+  left: 0;
+}
+
+#scope .reticle .hr {
+  right: 0;
+}
+
+#scope .reticle .vt,
+#scope .reticle .vb {
+  left: 50%;
+  width: 1px;
+  height: 44%;
+}
+
+#scope .reticle .vt {
+  top: 0;
+}
+
+#scope .reticle .vb {
+  bottom: 0;
+}
+
+#scope .dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  border-radius: 50%;
+  background: var(--red);
+  box-shadow: 0 0 6px rgba(255, 47, 77, 0.9);
+}
+
+#scope .zoom {
+  position: absolute;
+  left: 26px;
+  bottom: 46px;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+#scope .tag {
+  position: absolute;
+  left: 26px;
+  bottom: 26px;
+  font-size: 9px;
+  letter-spacing: 0.28em;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+#scope .tag b {
+  color: var(--red);
+  animation: rec 1.4s steps(1, end) infinite;
+}
+
+@keyframes rec {
+  50% {
+    opacity: 0.2;
+  }
+}
+
 #hitmarker {
   position: absolute;
   inset: 0;

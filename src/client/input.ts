@@ -19,6 +19,11 @@ const DOUBLE_TAP_MS = 280;
 export class InputController {
   yaw = 0;
   pitch = 0;
+  /**
+   * Mouse travel is divided by this while the sights are up: a zoomed lens
+   * makes the same hand movement cover a smaller angle on screen.
+   */
+  zoom = 1;
 
   private keys = new Set<string>();
   private jumpQueued = false;
@@ -27,6 +32,7 @@ export class InputController {
   private reloadQueued = false;
   private slotQueued: number | null = null;
   private fireHeld = false;
+  private aimHeld = false;
   private locked = false;
   private seq = 0;
   /** Mouse deltas before this are the pointer-capture warp, not the player. */
@@ -70,6 +76,7 @@ export class InputController {
       jump: this.jumpQueued,
       slide: performance.now() - this.slideRequestedAt <= SLIDE_BUFFER_MS,
       fire: this.fireHeld,
+      aim: this.aimHeld,
       reload: this.reloadQueued,
       slot: this.slotQueued,
     };
@@ -135,6 +142,7 @@ export class InputController {
   private handleBlur = (): void => {
     this.keys.clear();
     this.fireHeld = false;
+    this.aimHeld = false;
   };
 
   private handleLockChange = (): void => {
@@ -142,6 +150,7 @@ export class InputController {
     if (!this.locked) {
       this.keys.clear();
       this.fireHeld = false;
+      this.aimHeld = false;
     } else {
       // Capturing the pointer warps it to the middle of the screen and reports
       // that jump as mouse movement, which used to fling the view wherever the
@@ -157,10 +166,14 @@ export class InputController {
       return;
     }
     if (event.button === 0) this.fireHeld = true;
-    // Mouse buttons are not part of the keyboard matrix, so this is the slide
-    // trigger that never gets swallowed by a keyboard that cannot report three
-    // keys at once.
+    // Right mouse is the sights, held. The old slide trigger moves to the
+    // middle button, which keeps the mouse as a slide input for keyboards that
+    // cannot report Shift + W + C at once.
     if (event.button === 2) {
+      event.preventDefault();
+      this.aimHeld = true;
+    }
+    if (event.button === 1) {
       event.preventDefault();
       this.requestSlide();
     }
@@ -168,6 +181,7 @@ export class InputController {
 
   private handleMouseUp = (event: MouseEvent): void => {
     if (event.button === 0) this.fireHeld = false;
+    if (event.button === 2) this.aimHeld = false;
   };
 
   private handleMouseMove = (event: MouseEvent): void => {
@@ -178,7 +192,7 @@ export class InputController {
     // mouse cannot cover this far between two events (a fast flick is tens of
     // pixels a frame), so a warp-sized delta is dropped. Aiming is unaffected.
     if (Math.abs(event.movementX) > 200 || Math.abs(event.movementY) > 200) return;
-    this.yaw -= event.movementX * SENSITIVITY;
-    this.pitch = clamp(this.pitch - event.movementY * SENSITIVITY, -1.3, 1.3);
+    this.yaw -= event.movementX * SENSITIVITY * this.zoom;
+    this.pitch = clamp(this.pitch - event.movementY * SENSITIVITY * this.zoom, -1.3, 1.3);
   };
 }

@@ -5,7 +5,8 @@ import type { InputFrame, SimEvent, Snapshot } from './types';
  * simulation itself lives in src/shared and is imported by both sides, so this
  * file only carries what crosses the socket: intent in, state and events out.
  */
-export const PROTOCOL_VERSION = 9;
+// v10: input frames carry the held aim, and snapshots carry `scoped`.
+export const PROTOCOL_VERSION = 10;
 
 /** Simulation is fixed at 30 Hz; renders run as fast as the display allows. */
 export const TICK_HZ = 30;

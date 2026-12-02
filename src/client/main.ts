@@ -4,6 +4,7 @@ import { createView } from './render/scene';
 import { buildArena } from './render/arena';
 import { CharacterView, paletteForTeam } from './render/character';
 import { Effects } from './render/effects';
+import { FirstPersonView } from './render/firstPerson';
 import { Crater, Debris, GRAVEL, RocketView, syncDamage } from './render/damage';
 import { BLAST_CELL_CAP } from '../shared/match';
 import { stationAt } from '../shared/stations';
@@ -50,6 +51,13 @@ import type { PlayerState, SimEvent, Vec3 } from '../shared/types';
 const BASE_FOV = 78;
 const SPRINT_FOV = 3;
 const SLIDE_FOV = 9;
+/** Sights FOV: 78 down to 40 is just under 2x, enough to read the far spawn. */
+const SCOPE_FOV = 40;
+
+/** Shortest signed angle, so a heading that wraps at ±π cannot fling the sway. */
+function wrapAngle(delta: number): number {
+  return Math.atan2(Math.sin(delta), Math.cos(delta));
+}
 const TOKEN_KEY = 'neon.token';
 /** Practice uses the same break as online, so the burial can finish. */
 const PRACTICE_INTERMISSION = INTERMISSION_SECONDS;
@@ -75,6 +83,8 @@ const stations = new StationViews(view.scene);
 const armoury = new ArmouryView(view.scene);
 const hud = new Hud();
 const audio = new GameAudio();
+/** The held gun, which only exists while the sights are up. */
+const firstPerson = new FirstPersonView(view.camera);
 
 // Graves make noise in the world: quieter the further they are from the lens.
 setBurialCue((cue, x, z) => {
@@ -132,6 +142,13 @@ let showingResult = false;
 let shake = 0;
 let recoil = 0;
 let fov = BASE_FOV;
+/** Sights blend: 0 hip fire, 1 fully scoped. Eases the zoom and the gun raise. */
+let scope = 0;
+/**
+ * Head-cam motion. The lens is strapped to the character, so it steps with the
+ * feet, lags a moment behind a fast turn and breathes while standing still.
+ */
+const bodyCam = { bob: 0, breath: 0, swayX: 0, swayY: 0, lastYaw: 0, lastPitch: 0 };
 let wasGrounded = true;
 let botDifficulty: BotDifficulty = 'medium';
 /**
@@ -375,6 +392,7 @@ const IDLE_PLAYER: Omit<PlayerState, 'id' | 'name' | 'pos' | 'yaw'> = {
   pose: 'ready',
   vel: { x: 0, y: 0, z: 0 },
   pitch: 0,
+  scoped: false,
   onGround: true,
   sliding: false,
   slideEndsAt: 0,
@@ -570,6 +588,16 @@ function activate(next: Transport): void {
   shake = 0;
   recoil = 0;
   fov = BASE_FOV;
+  scope = 0;
+  input.zoom = 1;
+  bodyCam.bob = 0;
+  bodyCam.breath = 0;
+  bodyCam.swayX = 0;
+  bodyCam.swayY = 0;
+  bodyCam.lastYaw = 0;
+  bodyCam.lastPitch = 0;
+  firstPerson.setVisible(false);
+  hud.setScope(false, 1);
   resetDeathCam();
 }
 
@@ -1337,6 +1365,9 @@ function frame(nowMs: number): void {
       fov = BASE_FOV;
       view.camera.fov = fov;
       view.camera.updateProjectionMatrix();
+      input.zoom = 1;
+      hud.setScope(false, 1);
+      firstPerson.setVisible(false);
       // The duel's bodies are not the lobby's: drop them or they stand in the
       // hub for ever, since the hub syncs its own set.
       clearViews();
@@ -1441,32 +1472,90 @@ function frame(nowMs: number): void {
 
 
     if (!cinematic) {
+      // The lens is already at the eye while scoped (the shared aim rig), so
+      // only the zoom and the gun have to come up: a cut into the sights and
+      // an eased zoom, never a second camera that could disagree with the shot.
+      const aimed = local.scoped && local.alive;
+      scope += ((aimed ? 1 : 0) - scope) * Math.min(1, dt * (aimed ? 20 : 14));
+      if (scope < 0.002) scope = 0;
+
       // Speed / slide FOV, a little lateral roll and landing dip: all visual.
       const speed = Math.hypot(local.vel.x, local.vel.z);
       const sprintBlend = clamp((speed - 6.2) / 3.4, 0, 1);
-      const targetFov = BASE_FOV + (local.sliding ? SLIDE_FOV : sprintBlend * SPRINT_FOV);
-      fov += (targetFov - fov) * Math.min(1, dt * 5);
+      const hipFov = BASE_FOV + (local.sliding ? SLIDE_FOV : sprintBlend * SPRINT_FOV);
+      fov += (hipFov + (SCOPE_FOV - hipFov) * scope - fov) * Math.min(1, dt * 9);
       if (Math.abs(fov - view.camera.fov) > 0.01) {
         view.camera.fov = fov;
         view.camera.updateProjectionMatrix();
       }
+      // The same hand travel has to cover less angle through a zoomed lens, or
+      // the sights would be too twitchy to use at range.
+      input.zoom = clamp(fov / BASE_FOV, 0.35, 1);
+
+      // Body camera: the lens steps with the feet, trails a fast turn by a
+      // blink, and breathes when still. All of it settles down when aiming,
+      // without freezing: braced, not bolted to a tripod.
+      const yawRate = wrapAngle(local.yaw - bodyCam.lastYaw) / Math.max(dt, 1e-3);
+      const pitchRate = (local.pitch - bodyCam.lastPitch) / Math.max(dt, 1e-3);
+      bodyCam.lastYaw = local.yaw;
+      bodyCam.lastPitch = local.pitch;
+      const swayTargetX = clamp(-yawRate * 0.0022, -0.03, 0.03);
+      const swayTargetY = clamp(-pitchRate * 0.0018, -0.022, 0.022);
+      bodyCam.swayX += (swayTargetX - bodyCam.swayX) * Math.min(1, dt * 9);
+      bodyCam.swayY += (swayTargetY - bodyCam.swayY) * Math.min(1, dt * 9);
+
+      bodyCam.bob += dt * (6 + speed * 0.8);
+      bodyCam.breath += dt;
+      const step = local.onGround ? clamp(speed / 6.5, 0, 1) : 0;
+      const bobUp = -Math.abs(Math.cos(bodyCam.bob)) * 0.02 * step;
+      const bobSide = Math.sin(bodyCam.bob) * 0.014 * step;
+      const breath = Math.sin(bodyCam.breath * 1.9) * 0.0035;
+      const steady = 1 - scope * 0.55;
 
       if (local.onGround && !wasGrounded) shake = Math.min(1, shake + 0.14);
       wasGrounded = local.onGround;
 
       const right = rightFromYaw(local.yaw);
       const lateral = local.vel.x * right.x + local.vel.z * right.z;
-      const roll = clamp(-lateral * 0.006, -0.035, 0.035);
+      const roll = clamp(-lateral * 0.006, -0.035, 0.035) * (1 - scope * 0.6);
       const t = nowMs / 1000;
       view.camera.rotation.z = roll + Math.sin(t * 31) * shake * 0.018;
-      view.camera.rotation.x += recoil + Math.sin(t * 53) * shake * 0.012;
-      view.camera.rotation.y += Math.sin(t * 47 + 1.3) * shake * 0.012;
-      view.camera.position.x += Math.sin(t * 61) * shake * 0.035;
-      view.camera.position.y += Math.sin(t * 44 + 0.8) * shake * 0.03;
-    } else if (Math.abs(view.camera.fov - BASE_FOV) > 0.01) {
-      fov = BASE_FOV;
-      view.camera.fov = BASE_FOV;
-      view.camera.updateProjectionMatrix();
+      view.camera.rotation.x +=
+        recoil +
+        Math.sin(t * 53) * shake * 0.012 +
+        bodyCam.swayY * steady * 0.5 +
+        bobUp * 0.25;
+      view.camera.rotation.y += Math.sin(t * 47 + 1.3) * shake * 0.012 + bodyCam.swayX * steady * 0.5;
+      view.camera.position.x += (bobSide + bodyCam.swayX) * steady + Math.sin(t * 61) * shake * 0.035;
+      view.camera.position.y += (bobUp + breath + bodyCam.swayY) * steady + Math.sin(t * 44 + 0.8) * shake * 0.03;
+
+      // The gun comes up only once the sights are mostly there, so it never
+      // flashes in and out on a quick tap of the right button.
+      firstPerson.setWeapon(local.loadout[local.activeSlot] ?? '');
+      const showGun = scope > 0.2;
+      firstPerson.setVisible(showGun);
+      if (showGun) {
+        firstPerson.update({
+          raise: scope,
+          bob: bobUp * 0.7,
+          side: bobSide * 0.6,
+          swayX: bodyCam.swayX,
+          swayY: bodyCam.swayY,
+          kick: recoil,
+        });
+      }
+
+      hud.setScope(scope > 0.5, BASE_FOV / Math.max(1, fov));
+    } else {
+      scope = 0;
+      input.zoom = 1;
+      firstPerson.setVisible(false);
+      hud.setScope(false, 1);
+      if (Math.abs(view.camera.fov - BASE_FOV) > 0.01) {
+        fov = BASE_FOV;
+        view.camera.fov = BASE_FOV;
+        view.camera.updateProjectionMatrix();
+      }
     }
 
     // The aim reticle and slide meter belong to a living player; over a

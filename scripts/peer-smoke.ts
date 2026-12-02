@@ -152,12 +152,15 @@ if (hostPlayer && guestPlayer) {
 }
 
 // A tampered frame must be clamped before it reaches the simulation.
-const tampered = sanitiseFrame({ ...input({}), forward: 99, right: -99, pitch: 9, slot: 12 });
+const tampered = sanitiseFrame({ ...input({}), forward: 99, right: -99, pitch: 9, slot: 12, aim: true });
 check(
   'a tampered input frame is clamped',
   tampered.forward === 1 && tampered.right === -1 && Math.abs(tampered.pitch) <= 1.35 && tampered.slot === 3,
   `forward ${tampered.forward}, right ${tampered.right}, pitch ${tampered.pitch.toFixed(2)}, slot ${tampered.slot}`,
 );
+// The sights are a held flag, not a one-shot: if the clamp dropped it, aiming
+// would work in practice and silently do nothing in a peer duel.
+check('the sights survive the input clamp', tampered.aim === true, `aim ${tampered.aim}`);
 
 // Leaving ends the duel for the other side instead of leaving it hanging.
 guest.dispose();

@@ -22,6 +22,20 @@ export const CAMERA = {
 } as const;
 
 /**
+ * Aiming down the sights. The lens moves into the head, so the first-person
+ * view and the round are the same line, and shouldering the gun steadies it.
+ */
+export const SCOPE = {
+  /** Cone multiplier while aimed: roughly a third of the hip-fire spread. */
+  spread: 0.35,
+} as const;
+
+/** Cone for the next shot, in degrees. */
+export function spreadDegFor(spreadDeg: number, scoped: boolean): number {
+  return scoped ? spreadDeg * SCOPE.spread : spreadDeg;
+}
+
+/**
  * Angles that put the crosshair (the camera ray, not the eye ray) on a point.
  * Used by bots and by any aim assist: iterating converges because the camera
  * offset rotates with yaw.
@@ -61,6 +75,9 @@ export function cameraPose(p: PlayerState, arena?: Arena): { origin: Vec3; dir: 
   const dir = forwardFromYawPitch(p.yaw, p.pitch);
   const right = rightFromYaw(p.yaw);
   const eye = eyePosition(p);
+  // Sights up: the lens IS the eye, so the first-person view, the reticle and
+  // the round are one line. The third-person boom would sit them 3 m apart.
+  if (p.scoped) return { origin: eye, dir, right };
   const shoulder: Vec3 = {
     x: eye.x + right.x * CAMERA.shoulder,
     y: eye.y + CAMERA.lift,

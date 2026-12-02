@@ -214,6 +214,7 @@ export class SocketTransport implements Transport {
         jump: false,
         slide: false,
         fire: false,
+        aim: false,
         reload: false,
         slot: null,
       },

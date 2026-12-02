@@ -83,10 +83,11 @@ server's own settings are in [Deploying](#deploying).
 | --- | --- |
 | `WASD` | Move |
 | `Shift` | Sprint |
-| `C` / `Ctrl` / right mouse | Slide from a sprint (burst of speed, low profile, cooldown) |
+| `C` / `Ctrl` / middle mouse | Slide from a sprint (burst of speed, low profile, cooldown) |
 | `Shift` twice | Slide, for keyboards that cannot report Shift + W + C at once (two-key rollover, common on Chromebooks) |
 | `Space` | Jump |
 | Mouse | Aim (over-the-shoulder third person) |
+| Right mouse (hold) | Scope: the camera drops into the character's eye for a first-person body cam, the lens zooms and the cone tightens |
 | Left mouse | Fire / swing / use |
 | `R` | Reload |
 | `1`–`4` | Rifle, bazooka, blade, medkit (bots carry the shotgun instead) |

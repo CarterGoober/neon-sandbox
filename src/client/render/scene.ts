@@ -55,6 +55,9 @@ export function createView(canvas: HTMLCanvasElement): View {
 
   const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.05, 320);
   camera.rotation.order = 'YXZ';
+  // The camera is part of the graph so first-person props (the held gun) can
+  // hang off it and inherit every movement the body camera makes.
+  scene.add(camera);
 
   // Warm key light from the spawn side: the far wall and floor read lit, and
   // shadows fall away from the camera instead of hiding behind every block.

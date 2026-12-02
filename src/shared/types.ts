@@ -105,6 +105,8 @@ export interface InputFrame {
   /** Edge: true only on the tick the key went down. */
   slide: boolean;
   fire: boolean;
+  /** Held: the sights are up (right mouse), which puts the lens in the eye. */
+  aim?: boolean;
   /** Edge. */
   reload: boolean;
   /** Edge: requested slot index, or null. */
@@ -124,6 +126,8 @@ export interface PlayerState {
   vel: Vec3;
   yaw: number;
   pitch: number;
+  /** Sights up: first-person lens and a tighter cone. Replicated for everyone. */
+  scoped: boolean;
   onGround: boolean;
   sliding: boolean;
   slideEndsAt: number;

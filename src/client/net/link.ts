@@ -93,6 +93,7 @@ export function sanitiseFrame(frame: InputFrame): InputFrame {
     jump: frame?.jump === true,
     slide: frame?.slide === true,
     fire: frame?.fire === true,
+    aim: frame?.aim === true,
     reload: frame?.reload === true,
     slot:
       typeof frame?.slot === 'number' && Number.isFinite(frame.slot)

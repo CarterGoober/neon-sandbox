@@ -23,6 +23,7 @@ import {
   gunDamage,
   meleeHits,
   muzzlePosition,
+  spreadDegFor,
   spreadDirection,
   traceShot,
 } from './combat';
@@ -150,6 +151,7 @@ export class Match {
       vel: v3(),
       yaw: spawn.yaw,
       pitch: 0,
+      scoped: false,
       onGround: true,
       sliding: false,
       slideEndsAt: 0,
@@ -291,6 +293,9 @@ export class Match {
       const move = stepMovement(p, input, this.arena, dt, this.now);
       if (move.jumped) this.events.push({ type: 'jump', playerId: p.id });
       if (move.slideStarted) this.events.push({ type: 'slide', playerId: p.id });
+      // Sights are up while aim is held. A slide is a dive, not a firing
+      // position, so the sights drop for it and come back as you stand.
+      p.scoped = input.aim === true && !p.sliding;
 
       if (!warmup) this.updateWeapon(p, input);
       this.regenerate(p, dt);
@@ -441,6 +446,7 @@ export class Match {
     p.vel = v3();
     p.yaw = spawn.yaw;
     p.pitch = 0;
+    p.scoped = false;
     p.onGround = true;
     p.sliding = false;
     p.slideEndsAt = 0;
@@ -538,9 +544,10 @@ export class Match {
     }
 
     const pose = cameraPose(p, this.arena);
+    const spread = spreadDegFor(def.spreadDeg, p.scoped);
     const rays: ShotRay[] = [];
     for (let i = 0; i < def.pellets; i++) {
-      const dir = spreadDirection(pose.dir, def.spreadDeg, this.rng);
+      const dir = spreadDirection(pose.dir, spread, this.rng);
       const trace = traceShot(pose.origin, dir, def.range, this.arena, this.players, p.id);
       const ray: ShotRay = { origin: pose.origin, end: trace.point };
       if (trace.targetId) {
@@ -760,6 +767,7 @@ function idleInput(p: PlayerState): InputFrame {
     jump: false,
     slide: false,
     fire: false,
+    aim: false,
     reload: false,
     slot: null,
   };

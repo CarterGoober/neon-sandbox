@@ -3,9 +3,11 @@ import type { BotDifficulty } from '../src/shared/bots';
 import {
   aimAnglesAt,
   cameraPose,
+  eyePosition,
   gunDamage,
   muzzlePosition,
   pointInAabb,
+  spreadDegFor,
   traceShot,
 } from '../src/shared/combat';
 import { Match } from '../src/shared/match';
@@ -1525,6 +1527,62 @@ function input(partial: Partial<InputFrame>): InputFrame {
     arena.destruction.size === 0,
     `${arena.destruction.size} cells destroyed after the reset`,
   );
+}
+
+// --- Scenario S: the sights are first person, and they steady the gun ---
+{
+  const arena = createSandboxArena();
+  const match = new Match(arena, 97);
+  const shooter = match.addPlayer({ id: 'scope', name: 'SCOPE', team: 0 });
+  match.addPlayer({ id: 'far', name: 'FAR', team: 1 });
+  shooter.pos = { x: 0, y: 0, z: 18 };
+  shooter.vel = { x: 0, y: 0, z: 0 };
+  shooter.yaw = 0;
+  shooter.pitch = 0;
+  match.drainEvents();
+
+  let seq = 0;
+  const tick = (aimHeld: boolean, fire = false): void => {
+    match.setInput('scope', input({ seq: ++seq, yaw: shooter.yaw, pitch: shooter.pitch, aim: aimHeld, fire }));
+    match.tick(DT);
+  };
+
+  tick(true);
+  check('holding aim raises the sights', shooter.scoped, `scoped ${shooter.scoped}`);
+
+  const eye = eyePosition(shooter);
+  const scopedPose = cameraPose(shooter, arena);
+  const eyeGap = Math.hypot(
+    scopedPose.origin.x - eye.x,
+    scopedPose.origin.y - eye.y,
+    scopedPose.origin.z - eye.z,
+  );
+  check('the scoped lens sits in the eye', eyeGap < 1e-9, `${eyeGap.toFixed(4)} m from the eye`);
+
+  const hipPose = cameraPose({ ...shooter, scoped: false }, arena);
+  const boom = Math.hypot(hipPose.origin.x - eye.x, hipPose.origin.y - eye.y, hipPose.origin.z - eye.z);
+  check('hip fire keeps the shoulder boom', boom > 2, `${boom.toFixed(2)} m behind the eye`);
+
+  match.drainEvents();
+  tick(true, true);
+  const shot = match.drainEvents().find((event) => event.type === 'shot');
+  const ray = shot && shot.type === 'shot' ? shot.rays[0] : undefined;
+  const rayGap = ray
+    ? Math.hypot(ray.origin.x - eye.x, ray.origin.y - eye.y, ray.origin.z - eye.z)
+    : Infinity;
+  check('a scoped round leaves from the eye', rayGap < 1e-9, `${rayGap.toFixed(4)} m from the eye`);
+
+  const rifle = WEAPONS.rifle;
+  const hipCone = rifle && rifle.slotKind === 'gun' ? rifle.spreadDeg : 0;
+  const sightCone = spreadDegFor(hipCone, true);
+  check(
+    'the sights tighten the cone',
+    hipCone > 0 && sightCone < hipCone,
+    `${hipCone.toFixed(2)}° down to ${sightCone.toFixed(2)}°`,
+  );
+
+  tick(false);
+  check('letting go drops the sights', !shooter.scoped, `scoped ${shooter.scoped}`);
 }
 
 let failed = 0;
