@@ -1,5 +1,5 @@
 import type { Arena } from './arena';
-import { INTERMISSION_SECONDS, ROUNDS_TO_WIN } from './protocol';
+import { COUNTDOWN_SECONDS, INTERMISSION_SECONDS, ROUNDS_TO_WIN } from './protocol';
 import type {
   ExplosiveDef,
   GunDef,
@@ -80,7 +80,7 @@ export class Match {
   round = 1;
   roundWins: [number, number] = [0, 0];
   phase: RoundPhase = 'live';
-  /** Sim time the current intermission ends. */
+  /** Sim time the current break or count-in ends; 0 while the round is live. */
   phaseEndsAt = 0;
   events: SimEvent[] = [];
   /** Rockets in flight. */
@@ -88,6 +88,7 @@ export class Match {
   private projectileId = 0;
 
   private readonly intermissionSeconds: number;
+  private readonly countdownSeconds: number;
 
   /**
    * Turn the match into the shared lobby world: players move and pose, nothing
@@ -104,10 +105,16 @@ export class Match {
   private bots = new Map<string, BotBrain>();
   private rng: () => number;
 
-  constructor(arena: Arena, seed = 0x5eed, intermissionSeconds = INTERMISSION_SECONDS) {
+  constructor(
+    arena: Arena,
+    seed = 0x5eed,
+    intermissionSeconds = INTERMISSION_SECONDS,
+    countdownSeconds = COUNTDOWN_SECONDS,
+  ) {
     this.arena = arena;
     this.rng = mulberry32(seed);
     this.intermissionSeconds = Math.max(0, intermissionSeconds);
+    this.countdownSeconds = Math.max(0, countdownSeconds);
     // A new match starts on an intact map. Between rounds the damage stands.
     this.arena.destruction.clear();
   }
@@ -127,7 +134,10 @@ export class Match {
       nextFireAt.push(0);
     }
 
-    const spawn = this.pickSpawn(opts.team);
+    const spawn = this.pickSpawn(
+      opts.team,
+      this.players.filter((p) => p.team === opts.team).length,
+    );
     const player: PlayerState = {
       id: opts.id,
       name: opts.name,
@@ -188,7 +198,16 @@ export class Match {
     this.tickIndex++;
 
     // Between rounds the world is frozen: no movement, no shooting, no regen.
+    // The break hands over to the count-in, which stays frozen until it runs out.
     if (this.phase === 'intermission') {
+      if (this.now >= this.phaseEndsAt) {
+        this.round++;
+        this.beginCountdown();
+      }
+      return;
+    }
+    // The count-in is the players' first look at the map, still on their pads.
+    if (this.phase === 'countdown') {
       if (this.now >= this.phaseEndsAt) this.startRound();
       return;
     }
@@ -258,14 +277,23 @@ export class Match {
     this.phaseEndsAt = this.now + this.intermissionSeconds;
   }
 
-  /** Fresh round: everyone back on a spawn with full health, ammo and charges. */
-  private startRound(): void {
-    this.round++;
-    this.phase = 'live';
-    this.phaseEndsAt = 0;
+  /**
+   * Count the round in. Everyone goes back to their pad, frozen, while the
+   * client runs the count; `startRound` then hands the same bodies to live play.
+   */
+  beginCountdown(): void {
+    if (this.phase === 'over') return;
+    this.phase = 'countdown';
+    this.phaseEndsAt = this.now + this.countdownSeconds;
     this.projectiles = [];
     for (const p of this.players) this.respawn(p);
     this.events.push({ type: 'roundStart', round: this.round });
+  }
+
+  /** The count is over: the round is live. */
+  private startRound(): void {
+    this.phase = 'live';
+    this.phaseEndsAt = 0;
   }
 
   snapshot(): Snapshot {
@@ -312,29 +340,37 @@ export class Match {
     return frame;
   }
 
-  private pickSpawn(team: number): { pos: Vec3; yaw: number } {
-    const enemies = this.players.filter((p) => p.team !== team && p.alive);
-    // A pad a living teammate already holds is out of the draw: both players on
-    // a side respawn on the same tick, and two bodies on one pad start inside
-    // each other.
-    const taken = this.players.filter((p) => p.team === team && p.alive).map((p) => p.pos);
-    let best = this.arena.spawns[0];
-    let bestScore = -Infinity;
-    for (const spawn of this.arena.spawns) {
-      if (taken.some((pos) => distance(spawn.pos, pos) < 2)) continue;
-      let nearest = Infinity;
-      for (const enemy of enemies) nearest = Math.min(nearest, distance(spawn.pos, enemy.pos));
-      const score = enemies.length > 0 ? nearest : this.rng();
-      if (score > bestScore) {
-        bestScore = score;
-        best = spawn;
-      }
+  /**
+   * One pad a side. `slot` is the player's place in their own roster, so the
+   * second body on a side steps a metre to the side of the pad instead of
+   * standing inside its teammate.
+   */
+  private pickSpawn(team: number, slot: number): { pos: Vec3; yaw: number } {
+    const pad = this.arena.spawns.find((spawn) => spawn.team === team) ?? this.arena.spawns[0];
+    if (!pad) return { pos: { x: 0, y: 0, z: 0 }, yaw: 0 };
+    const side = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2);
+    return {
+      pos: {
+        x: pad.pos.x + Math.cos(pad.yaw) * side,
+        y: pad.pos.y,
+        z: pad.pos.z - Math.sin(pad.yaw) * side,
+      },
+      yaw: pad.yaw,
+    };
+  }
+
+  /** How many teammates come before this player in the roster. */
+  private rosterSlot(p: PlayerState): number {
+    let slot = 0;
+    for (const other of this.players) {
+      if (other === p) break;
+      if (other.team === p.team) slot++;
     }
-    return best;
+    return slot;
   }
 
   private respawn(p: PlayerState): void {
-    const spawn = this.pickSpawn(p.team);
+    const spawn = this.pickSpawn(p.team, this.rosterSlot(p));
     p.pos = { ...spawn.pos };
     p.vel = v3();
     p.yaw = spawn.yaw;

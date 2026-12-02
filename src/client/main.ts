@@ -323,7 +323,7 @@ window.addEventListener('keydown', (event) => {
  * lens, so the start screen sits over the arena instead of a card on a blur.
  * Nothing is simulated here - the same idle a match would show, held still.
  */
-const hubPad = arena.spawns[0];
+const hubPad = arena.hubSpawns[0];
 /** Everything about a standing body except the bits each hub character varies. */
 const IDLE_PLAYER: Omit<PlayerState, 'id' | 'name' | 'pos' | 'yaw'> = {
   team: 0,
@@ -1011,9 +1011,9 @@ function handleEvents(events: SimEvent[]): void {
       hud.banner(title, `${event.roundWins[0]} — ${event.roundWins[1]}`, RESULT_BANNER_MS);
     } else if (event.type === 'roundStart') {
       // The reset is authoritative: drop any hold so the next death starts its
-      // own burial timer and shot instead of inheriting the last round's.
+      // own burial timer and shot instead of inheriting the last round's. The
+      // count-in draws the round itself, so no banner competes with it.
       resetDeathCam();
-      hud.banner(`ROUND ${event.round}`, '', 1500);
     }
   }
 }
@@ -1022,6 +1022,8 @@ let lastFrame = performance.now();
 let lastInHub: boolean | null = null;
 /** Last pad prompt drawn, so the DOM is only touched when it changes. */
 let lastPrompt: string | null = null;
+/** Countdown number already announced, so each beat is sounded once. */
+let countdownBeat = 0;
 
 function frame(nowMs: number): void {
   requestAnimationFrame(frame);
@@ -1089,6 +1091,24 @@ function frame(nowMs: number): void {
   if (active && inMatch) {
     const latest = active.latest();
     hud.setRound(latest.round, latest.roundWins, latest.phase, latest.phaseEndsAt - latest.time);
+
+    // Count-in: the sim holds everyone on their pads while the numbers run.
+    const counting = latest.phase === 'countdown';
+    const left = latest.phaseEndsAt - latest.time;
+    hud.setCountdown(counting ? left : null);
+    if (counting) {
+      const value = Math.max(1, Math.ceil(left));
+      if (value !== countdownBeat) {
+        countdownBeat = value;
+        audio.countdown();
+      }
+    } else if (countdownBeat !== 0) {
+      countdownBeat = 0;
+      if (latest.phase === 'live') audio.countdownGo();
+    }
+  } else {
+    hud.setCountdown(null);
+    countdownBeat = 0;
   }
 
   if (active && local && inMatch) {

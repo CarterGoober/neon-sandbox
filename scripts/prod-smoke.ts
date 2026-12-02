@@ -217,9 +217,22 @@ if (listening) {
     5000,
   );
   check(
-    'two ready players are paired into one live duel',
+    'two ready players are paired into one duel',
     paired && live,
     `room ${alpha.room ?? 'none'}, ${alpha.snapshot?.players.length ?? 0} players in the snapshot`,
+  );
+
+  const countedIn = await until(() => alpha.snapshot?.phase === 'countdown', 4000);
+  check(
+    'the duel opens on a count-in',
+    countedIn && alpha.snapshot?.phase === 'countdown',
+    `phase ${alpha.snapshot?.phase ?? 'none'}`,
+  );
+  const handedOver = await until(() => alpha.snapshot?.phase === 'live', 12_000);
+  check(
+    'the count-in hands the duel to a live round',
+    handedOver && alpha.snapshot?.phase === 'live',
+    `phase ${alpha.snapshot?.phase ?? 'none'}`,
   );
 
   const before = alpha.snapshot?.players.find((p) => p.id === alpha.warmup);

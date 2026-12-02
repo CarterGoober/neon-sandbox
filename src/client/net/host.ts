@@ -51,6 +51,8 @@ export class HostTransport implements Transport {
     this.match = new Match(options.arena, 0x9e3779b9);
     this.match.addPlayer({ id: this.localId, name: options.name, team: 0 });
     this.match.addPlayer({ id: 'guest', name: options.opponent, team: 1 });
+    // A hosted duel opens on the same count-in as a server room.
+    this.match.beginCountdown();
     this.match.drainEvents();
     this.snapshots.push(this.match.snapshot());
 

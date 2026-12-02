@@ -14,8 +14,9 @@ export type HitZone = 'head' | 'torso' | 'legs';
 /**
  * A match is best-of-three rounds; a round is one life per player.
  * `warmup` is the shared lobby: movement and pose, no damage and no round.
+ * `countdown` is the short count-in before a round: frozen on the spawn pads.
  */
-export type RoundPhase = 'warmup' | 'live' | 'intermission' | 'over';
+export type RoundPhase = 'warmup' | 'countdown' | 'live' | 'intermission' | 'over';
 
 export type SlotKind = 'gun' | 'melee' | 'heal';
 
@@ -205,7 +206,7 @@ export interface Snapshot {
   round: number;
   roundWins: [number, number];
   phase: RoundPhase;
-  /** Sim time the intermission ends; 0 while a round is live. */
+  /** Sim time the current phase ends: the break, or the count-in. 0 while live. */
   phaseEndsAt: number;
   /**
    * Every cell already destroyed. Only sent on the first snapshot a client

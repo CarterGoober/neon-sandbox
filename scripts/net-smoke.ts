@@ -198,6 +198,13 @@ function me(client: TestClient): import('../src/shared/types').PlayerState | und
   room.join(peer('b', 'BRAVO'), 1);
   room.start();
 
+  // A room opens on a count-in; hand it to live play before testing the round.
+  const startRound = (): void => {
+    room.match.phaseEndsAt = room.match.now;
+    room.tick(0.1);
+  };
+  startRound();
+
   const wipe = (team: number): void => {
     for (const p of room.match.players) {
       if (p.team !== team) continue;
@@ -216,9 +223,9 @@ function me(client: TestClient): import('../src/shared/types').PlayerState | und
       : `rounds ${room.match.roundWins.join('-')}, phase ${room.match.phase}`,
   );
 
-  // Skip the intermission, then take the second round.
-  room.match.phaseEndsAt = room.match.now;
-  room.tick(0.1);
+  // Skip the intermission and the count-in that follows it, then take the round.
+  startRound();
+  startRound();
   wipe(1);
   room.tick(0.1);
   const over = messages.find((message) => message.t === 'over');
@@ -331,6 +338,20 @@ try {
     `tick ${alpha.snapshot?.tick ?? '?'}`,
   );
 
+  // --- Count-in ---
+  const counted = await until(() => alpha.snapshot?.phase === 'countdown', 4000);
+  check(
+    'a paired duel opens on a count-in',
+    counted && alpha.snapshot?.phase === 'countdown',
+    `phase ${alpha.snapshot?.phase ?? 'none'}`,
+  );
+  const handedOver = await until(() => alpha.snapshot?.phase === 'live', 12_000);
+  check(
+    'the count-in hands the duel to a live round',
+    handedOver && alpha.snapshot?.phase === 'live',
+    `phase ${alpha.snapshot?.phase ?? 'none'}`,
+  );
+
   // --- Authoritative movement ---
   const start = me(alpha);
   for (let i = 0; i < TICK_HZ; i++) {
@@ -430,11 +451,13 @@ try {
   // --- Damage actually crosses the wire, computed by the server ---
   {
     alpha.events.length = 0;
-    // Both players walk to fixed open spots on either side of the dais, so this
-    // check never depends on where the random spawns happened to put them.
-    const spots = new Map<string, { x: number; z: number }>([
-      [alpha.playerId, { x: 0, z: -8 }],
-      [bravo.playerId, { x: 0, z: 8 }],
+    // Both players walk out of their spawn pockets and down the open east lane,
+    // where they have a clear line on each other. The spawn screen has to be
+    // walked around and a flank step stepped past, so each body follows a short
+    // waypoint list before it takes its shot.
+    const routes = new Map<string, Array<{ x: number; z: number }>>([
+      [alpha.playerId, [{ x: 0, z: 20.5 }, { x: 21.5, z: 20.5 }, { x: 21.5, z: 6 }]],
+      [bravo.playerId, [{ x: 0, z: -21.5 }, { x: 21.5, z: -21.5 }, { x: 21.5, z: -2 }]],
     ]);
 
     const drive = (client: TestClient, targetId: string): boolean => {
@@ -447,18 +470,25 @@ try {
       const pose = cameraPose({ ...self, yaw: aim.yaw, pitch: aim.pitch }, arena);
       const sight = traceShot(pose.origin, pose.dir, 60, arena, snapshot.players, client.playerId);
       const clear = sight.targetId === targetId;
-      const spot = spots.get(client.playerId) ?? { x: 0, z: 0 };
-      const toSpot = Math.hypot(self.pos.x - spot.x, self.pos.z - spot.z);
+      const route = routes.get(client.playerId) ?? [];
+      while (route.length > 0) {
+        const waypoint = route[0]!;
+        if (Math.hypot(self.pos.x - waypoint.x, self.pos.z - waypoint.z) < 1) route.shift();
+        else break;
+      }
+      const goal = route[0] ?? null;
+      const toGoal = goal ? Math.hypot(self.pos.x - goal.x, self.pos.z - goal.z) : 0;
       const strafe = Math.floor(Date.now() / 900) % 2 === 0 ? 0.35 : -0.35;
+      const walk = !clear && goal !== null;
 
       send(client, {
         t: 'input',
         frame: localFrame({
           seq: ++client.seq,
-          forward: clear || toSpot < 0.8 ? 0 : 1,
-          right: clear ? 0 : toSpot < 0.8 ? strafe : 0,
+          forward: walk && toGoal >= 0.8 ? 1 : 0,
+          right: walk && toGoal < 0.8 ? strafe : 0,
           sprint: true,
-          yaw: clear ? aim.yaw : Math.atan2(-(spot.x - self.pos.x), -(spot.z - self.pos.z)),
+          yaw: clear ? aim.yaw : goal ? Math.atan2(-(goal.x - self.pos.x), -(goal.z - self.pos.z)) : self.yaw,
           pitch: clear ? aim.pitch : 0,
           // Back to the rifle: the rocket check before this one spends the tube,
           // so aiming with whatever is still selected can leave nothing to fire.

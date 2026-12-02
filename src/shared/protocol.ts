@@ -15,6 +15,8 @@ export const SNAPSHOT_HZ = 20;
 export const ROUNDS_TO_WIN = 2;
 /** Seconds between rounds: the burial beat plus a moment to read the score. */
 export const INTERMISSION_SECONDS = 6.8;
+/** Count-in before a round goes live, on the spawn pads and behind the screens. */
+export const COUNTDOWN_SECONDS = 5;
 export const RECONNECT_GRACE_MS = 20_000;
 export const MAX_NAME_LENGTH = 12;
 

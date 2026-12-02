@@ -117,6 +117,21 @@ export class GameAudio {
     this.tone('sine', 620, 880, 0.26, 0.1, 0.1);
   }
 
+  /** One beat of the start count: a bright kart-style blip, on every number. */
+  countdown(): void {
+    this.tone('square', 1568, 1568, 0.085, 0.16);
+    this.tone('triangle', 784, 784, 0.14, 0.14, 0.004);
+    this.noise(0.03, 0.06, { type: 'highpass', freq: 3600 });
+  }
+
+  /** The count resolves: the two-note lift that says the round is live. */
+  countdownGo(): void {
+    this.tone('square', 1046, 1046, 0.1, 0.17);
+    this.tone('triangle', 523, 523, 0.13, 0.14);
+    this.tone('square', 1568, 1568, 0.34, 0.19, 0.11);
+    this.tone('triangle', 784, 784, 0.36, 0.14, 0.11);
+  }
+
   switchSlot(): void {
     this.noise(0.03, 0.12, { type: 'highpass', freq: 2400 });
   }

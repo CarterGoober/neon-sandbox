@@ -79,6 +79,9 @@ export class Room {
 
   /** Sends the match roster to everyone and the first snapshot. */
   start(): void {
+    // The duel opens on a count-in: both sides are on their pads and frozen.
+    this.match.beginCountdown();
+    this.outbox.push(...this.match.drainEvents());
     for (const peer of this.peers.values()) {
       peer.send({ t: 'match', info: this.infoFor(peer.playerId, false) });
     }

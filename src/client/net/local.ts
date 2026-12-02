@@ -47,6 +47,8 @@ export class LocalTransport implements Transport {
         difficulty: options.difficulty,
       });
     }
+    // Practice opens the same way a duel does, on the count-in.
+    this.match.beginCountdown();
     this.match.drainEvents();
     this.snapshots.push(this.match.snapshot());
   }

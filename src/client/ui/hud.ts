@@ -35,6 +35,9 @@ export class Hud {
   private bannerTitle = must('round-banner-title');
   private bannerSub = must('round-banner-sub');
   private bannerTimer = 0;
+  private countdownEl = must('countdown');
+  private countdownNumber: HTMLElement | null = null;
+  private countdownValue = 0;
   private hitmarkerEl = must('hitmarker');
   private crosshair = must('crosshair');
   private slideFill = must('slide-fill');
@@ -144,6 +147,31 @@ export class Hud {
         : phase === 'over'
           ? 'FINAL'
           : `ROUND ${round}`;
+  }
+
+  /**
+   * The pre-round count: a dimmed frame with one huge number. Every new number
+   * is a fresh node, so the pop animation restarts on the beat.
+   */
+  setCountdown(seconds: number | null): void {
+    if (seconds === null) {
+      if (this.countdownValue === 0) return;
+      this.countdownValue = 0;
+      this.countdownEl.classList.add('hidden');
+      this.countdownNumber?.remove();
+      this.countdownNumber = null;
+      return;
+    }
+    const value = Math.max(1, Math.ceil(seconds));
+    if (value === this.countdownValue) return;
+    this.countdownValue = value;
+    const num = document.createElement('div');
+    num.className = 'num';
+    num.textContent = String(value);
+    if (this.countdownNumber) this.countdownNumber.replaceWith(num);
+    else this.countdownEl.appendChild(num);
+    this.countdownNumber = num;
+    this.countdownEl.classList.remove('hidden');
   }
 
   setRespawn(status: string | null): void {

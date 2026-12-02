@@ -47,7 +47,7 @@ export class Warmup {
     }
     if (this.peers.size >= MAX_WALKERS) return;
     this.peers.set(peer.playerId, peer);
-    const spawns = this.match.arena.spawns;
+    const spawns = this.match.arena.hubSpawns;
     const spawn = spawns[(this.peers.size - 1) % spawns.length];
     const player = this.match.addPlayer({ id: peer.playerId, name: peer.name, team: 0 });
     if (spawn) {

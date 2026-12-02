@@ -4,6 +4,8 @@ import type { Aabb, Vec3 } from './types';
 export interface ArenaSpawn {
   pos: Vec3;
   yaw: number;
+  /** The side that owns this pad. A duel spawns each team on its own pad. */
+  team: number;
 }
 
 export type TrimKind = 'lip' | 'base' | 'accent';
@@ -18,7 +20,10 @@ export interface Arena {
   solids: Aabb[];
   /** Voxels carved out of those volumes. Shared by shots, movement and render. */
   destruction: Destruction;
+  /** Match spawns: one pad a side, facing the middle of the map. */
   spawns: ArenaSpawn[];
+  /** Lobby pads, where the warmup world spreads arrivals out. Render-only. */
+  hubSpawns: ArenaSpawn[];
   /** Render-only neon strips; they never collide. */
   trims: ArenaTrim[];
 }
@@ -74,6 +79,15 @@ export function createSandboxArena(): Arena {
   solids.push(slab(3.5, -10.5, 7, 1.1, 0.95));
   solids.push(slab(-3.5, 10.5, 7, 1.1, 0.95));
 
+  // Spawn screens: a wall in front of each pad. A round opens with both sides
+  // behind cover instead of on an open line of fire across the map. Tall enough
+  // that a jump does not clear it; the ends are open so the only way out is around.
+  const screenHeight = 3.2;
+  for (const z of [13, -13]) {
+    solids.push(slab(0, z, 14, 0.9, screenHeight));
+    outline(trims, 0, z, 14, 0.9, screenHeight);
+  }
+
   // Crates for cover, a couple stacked into towers.
   const crates: Array<[number, number, number]> = [
     [-8.5, -8.5, 0],
@@ -106,21 +120,28 @@ export function createSandboxArena(): Arena {
     outline(trims, x, z, 2.6, 2.6, top, 0.1);
   }
 
+  // One pad a side, each facing the middle and tucked behind its spawn screen.
   const spawns: ArenaSpawn[] = [
-    { pos: { x: 0, y: 0, z: 18.5 }, yaw: 0 },
-    { pos: { x: 0, y: 0, z: -18.5 }, yaw: Math.PI },
-    { pos: { x: -18.5, y: 0, z: 1 }, yaw: -Math.PI / 2 },
-    { pos: { x: 18.5, y: 0, z: -1 }, yaw: Math.PI / 2 },
-    { pos: { x: -14.5, y: 0, z: 15.5 }, yaw: -Math.PI / 4 },
-    { pos: { x: 14.5, y: 0, z: -15.5 }, yaw: (Math.PI * 3) / 4 },
-    { pos: { x: 15.5, y: 0, z: 20.5 }, yaw: Math.PI / 4 },
-    { pos: { x: -15.5, y: 0, z: -20.5 }, yaw: (-Math.PI * 3) / 4 },
+    { pos: { x: 0, y: 0, z: 18.5 }, yaw: 0, team: 0 },
+    { pos: { x: 0, y: 0, z: -18.5 }, yaw: Math.PI, team: 1 },
+  ];
+
+  // The lobby is not a duel: it lays arrivals out around the ring instead.
+  const hubSpawns: ArenaSpawn[] = [
+    { pos: { x: 0, y: 0, z: 18.5 }, yaw: 0, team: 0 },
+    { pos: { x: 0, y: 0, z: -18.5 }, yaw: Math.PI, team: 0 },
+    { pos: { x: -18.5, y: 0, z: 1 }, yaw: -Math.PI / 2, team: 0 },
+    { pos: { x: 18.5, y: 0, z: -1 }, yaw: Math.PI / 2, team: 0 },
+    { pos: { x: -14.5, y: 0, z: 15.5 }, yaw: -Math.PI / 4, team: 0 },
+    { pos: { x: 14.5, y: 0, z: -15.5 }, yaw: (Math.PI * 3) / 4, team: 0 },
+    { pos: { x: 15.5, y: 0, z: 20.5 }, yaw: Math.PI / 4, team: 0 },
+    { pos: { x: -15.5, y: 0, z: -20.5 }, yaw: (-Math.PI * 3) / 4, team: 0 },
   ];
 
   const destruction = new Destruction();
   destruction.linkSolids(solids);
 
-  return { name: 'SANDBOX 01', solids, destruction, spawns, trims };
+  return { name: 'SANDBOX 01', solids, destruction, spawns, hubSpawns, trims };
 }
 
 /** Steps descending away from a platform edge. dir: +1 = extends toward +z. */

@@ -3,6 +3,7 @@ import { HostTransport } from '../src/client/net/host';
 import { GuestTransport } from '../src/client/net/guest';
 import { memoryLinkPair, sanitiseFrame } from '../src/client/net/link';
 import { aimAnglesAt } from '../src/shared/combat';
+import { COUNTDOWN_SECONDS } from '../src/shared/protocol';
 import type { InputFrame } from '../src/shared/types';
 
 /**
@@ -51,6 +52,20 @@ const host = new HostTransport({
 const guest = new GuestTransport({ arena, name: 'GUEST', link: guestLink });
 
 await flush();
+
+check(
+  'a hosted duel opens on a count-in',
+  host.latest().phase === 'countdown',
+  `phase ${host.latest().phase}`,
+);
+
+// Run the count-in out before driving bodies: the round is frozen until it ends.
+for (let i = 0; i < Math.ceil((COUNTDOWN_SECONDS + 0.2) / DT); i++) {
+  host.advance(DT, () => input({}));
+  guest.advance(DT, () => input({}));
+  await flush();
+}
+check('the count-in hands the hosted duel to live play', host.latest().phase === 'live', `phase ${host.latest().phase}`);
 
 const hostPlayer = host.getPlayer('host');
 const guestPlayer = host.getPlayer('guest');

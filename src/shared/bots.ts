@@ -287,7 +287,10 @@ export class BotBrain {
       } else {
         if (!this.patrol || now >= this.patrolUntil) {
           const centre = this.centre(arena);
-          const spot = this.rng() > 0.45 ? centre : arena.spawns[Math.floor(this.rng() * arena.spawns.length)].pos;
+          const spot =
+            this.rng() > 0.45
+              ? centre
+              : arena.hubSpawns[Math.floor(this.rng() * arena.hubSpawns.length)].pos;
           this.patrol = { x: spot.x, z: spot.z };
           this.patrolUntil = now + 3 + this.rng() * 2.5;
         }

@@ -10,7 +10,7 @@ import {
   burialShot,
   spectateShot,
 } from '../src/shared/camera';
-import { INTERMISSION_SECONDS, ROUNDS_TO_WIN } from '../src/shared/protocol';
+import { COUNTDOWN_SECONDS, INTERMISSION_SECONDS, ROUNDS_TO_WIN } from '../src/shared/protocol';
 import {
   BURIAL_SECONDS,
   BURIAL_TIMING,
@@ -142,9 +142,11 @@ function input(partial: Partial<InputFrame>): InputFrame {
   const human = match.addPlayer({ id: 'human', name: 'HUMAN', team: 0 });
   const bot = match.addPlayer({ id: 'bot', name: 'BOT', team: 1, isBot: true });
 
-  human.pos = { x: 0, y: 0, z: 18 };
+  // Down the open lane beside the north spawn screen, which would otherwise
+  // sit between the two bodies and hide them from each other.
+  human.pos = { x: 10, y: 0, z: 18 };
   human.vel = { x: 0, y: 0, z: 0 };
-  bot.pos = { x: 0, y: 0, z: 12 };
+  bot.pos = { x: 10, y: 0, z: 12 };
   bot.vel = { x: 0, y: 0, z: 0 };
 
   const start = { x: bot.pos.x, z: bot.pos.z };
@@ -866,8 +868,10 @@ function input(partial: Partial<InputFrame>): InputFrame {
       p.health = 0;
     }
   };
+  /** The whole break: the intermission, then the count-in that opens the round. */
   const runIntermission = (): void => {
     for (let i = 0; i < Math.ceil((INTERMISSION_SECONDS + 0.2) * 30); i++) match.tick(DT);
+    for (let i = 0; i < Math.ceil((COUNTDOWN_SECONDS + 0.2) * 30); i++) match.tick(DT);
   };
 
   // Round 1: eliminating the other team takes the round, not the match.
