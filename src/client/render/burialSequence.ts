@@ -3,6 +3,7 @@ import {
   BURIAL_TIMING,
   PIT,
   PIT_CELLS,
+  PIT_DEPTH,
   PIT_VOXELS,
   cellRadius,
   pitState,
@@ -41,37 +42,95 @@ const GRAVE_PROBES: ReadonlyArray<readonly [number, number]> = [
 
 const UP = new THREE.Vector3(0, 1, 0);
 
-/**
- * Pick the side of the body to dig on. The default grave sits off the body's
- * right; when a crate or a wall already owns that footing the grave turns a
- * quarter at a time, so the shovel never digs through the furniture.
- */
-function chooseGrave(feet: THREE.Vector3, yaw: number, arena?: Arena): THREE.Vector3 {
-  const base = new THREE.Vector3(1.45, 0, -1.0);
-  if (!arena) return base.applyAxisAngle(UP, yaw);
-  let best = base;
-  let bestScore = -1;
-  for (let turn = 0; turn < 4; turn++) {
-    const off = base.clone().applyAxisAngle(UP, yaw + (turn * Math.PI) / 2);
-    let score = 0;
-    for (const [px, pz] of GRAVE_PROBES) {
-      const probe = { x: feet.x + off.x + px, y: feet.y + 0.4, z: feet.z + off.z + pz };
-      if (!cameraBlocked(arena, probe, 0.32)) score += 1;
-    }
-    if (score > bestScore) {
-      bestScore = score;
-      best = off;
-    }
-    if (score === GRAVE_PROBES.length) break;
+/** Highest surface at (x, z) that is not above `fromY`, or null over a drop. */
+function surfaceUnder(arena: Arena, x: number, z: number, fromY: number): number | null {
+  let top: number | null = null;
+  for (const solid of arena.solids) {
+    if (x < solid.min.x || x > solid.max.x || z < solid.min.z || z > solid.max.z) continue;
+    // Anything rising past the body's own feet is a wall or a step up, not the
+    // ground it is lying on.
+    if (solid.max.y > fromY + 0.06) continue;
+    if (top === null || solid.max.y > top) top = solid.max.y;
   }
-  return best;
+  return top;
 }
 
-const MAX_PITS = 4;
+interface GravePlot {
+  /** Offset from the body to the pit centre, in world space. */
+  offset: THREE.Vector3;
+  /** The surface the grave is dug into. */
+  surfaceY: number;
+}
+
+/**
+ * Pick where to dig. The default grave sits off the body's right; when a crate
+ * or a wall already owns that footing the grave turns a quarter at a time, and
+ * if no side of the body has room it steps out a ring further.
+ *
+ * A side only counts when the ground under the whole grave is one unbroken
+ * surface. A grave offset from a crate top hangs in the air beside the crate:
+ * nothing to cut, a collar floating at platform height, and a body dropped into
+ * the void under it. A crate is smaller than the grave, so such a death is dug
+ * on the ground beside it instead and the body is shoved off the edge into it.
+ * Preferring the body's own height keeps a flat-ground grave where it was.
+ */
+function chooseGrave(feet: THREE.Vector3, yaw: number, arena?: Arena): GravePlot {
+  const base = new THREE.Vector3(1.45, 0, -1.0);
+  if (!arena) return { offset: base.clone().applyAxisAngle(UP, yaw), surfaceY: feet.y };
+  let pick: GravePlot | null = null;
+  let bestScore = -1;
+  for (const step of [1, 1.75]) {
+    for (let turn = 0; turn < 4; turn++) {
+      const offset = base
+        .clone()
+        .multiplyScalar(step)
+        .applyAxisAngle(UP, yaw + (turn * Math.PI) / 2);
+      let clear = 0;
+      let ground: number | null = null;
+      let footed = true;
+      for (const [px, pz] of GRAVE_PROBES) {
+        const x = feet.x + offset.x + px;
+        const z = feet.z + offset.z + pz;
+        if (!cameraBlocked(arena, { x, y: feet.y + 0.4, z }, 0.32)) clear += 1;
+        const top = surfaceUnder(arena, x, z, feet.y);
+        if (top === null || (ground !== null && Math.abs(top - ground) > 0.08)) {
+          footed = false;
+          break;
+        }
+        ground = top;
+      }
+      if (!footed || ground === null) continue;
+      const score = clear + (Math.abs(ground - feet.y) < 0.08 ? 4 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        pick = { offset, surfaceY: ground };
+      }
+    }
+  }
+  // Nothing anywhere is footed (a body wedged in a corner): dig under it.
+  return pick ?? { offset: new THREE.Vector3(0, 0, 0), surfaceY: feet.y };
+}
+
+/**
+ * One cut per corpse: a full lobby can wipe on the same frame, and a grave with
+ * no slot used to draw its collar and dirt over an uncut floor while the body
+ * sank through it. There is no room for that failure, so size the table for the
+ * largest roster instead of the usual case.
+ */
+const MAX_PITS = 12;
 const pitUniforms = {
   value: Array.from({ length: MAX_PITS }, () => new THREE.Vector4(0, 0, 0, 0)),
 };
-const freeSlots: number[] = [0, 1, 2, 3];
+/**
+ * Height band of each cut, in world y: x is the surface the body died on, y how
+ * far below it the cavity reaches. Without it, a grave on the ground punched a
+ * hole through the dais above it, and a grave on the dais opened the floor 1.2 m
+ * below instead of the surface under the body.
+ */
+const pitHeights = {
+  value: Array.from({ length: MAX_PITS }, () => new THREE.Vector2(0, 0)),
+};
+const freeSlots: number[] = Array.from({ length: MAX_PITS }, (_, i) => i);
 const installed = new WeakSet<THREE.Material>();
 
 /**
@@ -83,6 +142,7 @@ export function installPitShader(material: THREE.Material): void {
   installed.add(material);
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uPits = pitUniforms;
+    shader.uniforms.uPitY = pitHeights;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vPitWorld;')
       .replace(
@@ -94,6 +154,7 @@ export function installPitShader(material: THREE.Material): void {
         '#include <common>',
         `#include <common>
         uniform vec4 uPits[${MAX_PITS}];
+        uniform vec2 uPitY[${MAX_PITS}];
         varying vec3 vPitWorld;`,
       )
       .replace(
@@ -101,7 +162,10 @@ export function installPitShader(material: THREE.Material): void {
         `void main() {
         for (int i = 0; i < ${MAX_PITS}; i++) {
           vec4 pit = uPits[i];
-          if (pit.z > 0.0) {
+          // Only geometry between the death surface and the grave floor is cut:
+          // a grave on the ground must not open the dais above it, and a grave
+          // on the dais has to open the dais, not the floor under it.
+          if (pit.z > 0.0 && vPitWorld.y <= uPitY[i].x + 0.05 && vPitWorld.y >= uPitY[i].x - uPitY[i].y - 0.05) {
             // pit.w is the grave's yaw. The pit is dug in the body's frame, so
             // the world delta is turned back into that frame before snapping to
             // the dirt grid; an unrotated grid cut the hole somewhere else.
@@ -127,6 +191,7 @@ function reserveSlot(): number {
 function releaseSlot(slot: number): void {
   if (slot < 0) return;
   pitUniforms.value[slot]?.set(0, 0, 0, 0);
+  pitHeights.value[slot]?.set(0, 0);
   freeSlots.push(slot);
 }
 
@@ -155,6 +220,9 @@ export class BurialSequence {
   /** Grave centre in the grave group's own frame; every prop hangs off it. */
   private readonly ox: number;
   private readonly oz: number;
+  /** Spoil heap beside the pit, in the grave group's frame. */
+  private readonly heapX: number;
+  private readonly heapZ: number;
   private readonly slot: number;
   private readonly yaw: number;
   private readonly geometries: THREE.BufferGeometry[] = [];
@@ -192,14 +260,24 @@ export class BurialSequence {
     // `chooseGrave` answers in world space, but every prop below hangs off the
     // grave group, which already carries the body's yaw. Un-turn the offset so
     // the props land on the pit instead of a second, rotated copy of it.
-    const world = chooseGrave(feet, yaw, arena);
+    const plot = chooseGrave(feet, yaw, arena);
+    const world = plot.offset;
     const local = world.clone().applyAxisAngle(UP, -yaw);
     this.ox = local.x;
     this.oz = local.z;
-    this.pit.set(feet.x + world.x, feet.y, feet.z + world.z);
+    // The heap goes beside the pit, a stride off its rim on the flank, so the
+    // shovel tips dirt out next to the hole. Mirroring the offset through the
+    // body (the old `-ox, -oz`) put the pile on the far side of the corpse and
+    // made every tip-out a carry across it.
+    const reach = Math.hypot(this.ox, this.oz) || 1;
+    this.heapX = this.ox - (this.oz / reach) * 1.5;
+    this.heapZ = this.oz + (this.ox / reach) * 1.5;
+    // The grave hangs off the surface it is dug into, which is not always the
+    // height the body fell from (a body on a crate is buried on the ground).
+    this.pit.set(feet.x + world.x, plot.surfaceY, feet.z + world.z);
     this.yaw = yaw;
-    this.baseY = feet.y;
-    this.group.position.set(feet.x, feet.y, feet.z);
+    this.baseY = plot.surfaceY;
+    this.group.position.set(feet.x, plot.surfaceY, feet.z);
     this.group.rotation.y = yaw;
     scene.add(this.group);
 
@@ -380,6 +458,7 @@ export class BurialSequence {
     this.applyHeap(state.pile);
     if (this.slot >= 0) {
       pitUniforms.value[this.slot]?.set(this.pit.x, this.pit.z, state.open, this.yaw);
+      pitHeights.value[this.slot]?.set(this.baseY, PIT_DEPTH);
     }
     this.updateShovel(state, t, body);
     this.updateBits(dt);
@@ -437,9 +516,9 @@ export class BurialSequence {
       const jitter = ((i * 37) % 7) / 70 - 0.05;
       m.makeScale(1, 1, 1);
       m.setPosition(
-        -this.ox + (col - 2.5) * 0.21 + jitter,
+        this.heapX + (col - 2.5) * 0.21 + jitter,
         0.1 + layer * 0.19,
-        -this.oz + (row - 2.5) * 0.21 - jitter,
+        this.heapZ + (row - 2.5) * 0.21 - jitter,
       );
       this.heap.setMatrixAt(i, m);
     }
@@ -457,8 +536,18 @@ export class BurialSequence {
     // over the lip, moving with it - the body is not teleported into the hole.
     if (state.push > 0 && state.push < 1 && state.scoop < 0 && body) {
       const local = this.group.worldToLocal(body.clone());
-      this.shovel.position.set(local.x - 0.7, 0.3, local.z);
-      this.shovel.rotation.set(-0.75, 0.2, 0.08);
+      // Stand on the far side of the body from the grave and lean across it.
+      // A fixed body-local side put the blade on the wrong flank whenever the
+      // grave turned, so the shovel worked one side while the body slid the
+      // other way; the away-from-the-pit direction is the one it always shoves
+      // along.
+      const awayX = local.x - this.ox;
+      const awayZ = local.z - this.oz;
+      const away = Math.hypot(awayX, awayZ) || 1;
+      const ax = awayX / away;
+      const az = awayZ / away;
+      this.shovel.position.set(local.x + ax * 0.7, 0.32, local.z + az * 0.7);
+      this.shovel.rotation.set(-0.75, Math.atan2(ax, az), 0.08);
       this.shovel.scale.setScalar(Math.max(0.001, state.shovel));
       this.scoopDirt.visible = false;
       return;
@@ -472,7 +561,7 @@ export class BurialSequence {
     const u = state.scoop >= 0 ? state.scoopT : 0;
 
     const digPoint = new THREE.Vector3(this.ox, -0.15, this.oz + (scoopIndex - 1.5) * 0.5);
-    const heapPoint = new THREE.Vector3(-this.ox, 0.35, -this.oz);
+    const heapPoint = new THREE.Vector3(this.heapX, 0.35, this.heapZ);
     const from = refilling ? heapPoint : digPoint;
     const to = refilling ? digPoint : heapPoint;
 

@@ -21,8 +21,6 @@ export function buildArena(arena: Arena, scene: THREE.Scene): THREE.Group {
     roughness: 0.96,
     metalness: 0.0,
   });
-  // Graves cut this floor open cell by cell; see burialSequence.ts.
-  installPitShader(floorMat);
   const blockMat = new THREE.MeshStandardMaterial({ color: 0xfdfaf1, roughness: 0.92 });
   const blockAltMat = new THREE.MeshStandardMaterial({ color: 0xf4eee0, roughness: 0.94 });
   const crateMat = new THREE.MeshStandardMaterial({ map: crateTexture(), roughness: 0.88 });
@@ -33,9 +31,13 @@ export function buildArena(arena: Arena, scene: THREE.Scene): THREE.Group {
     roughness: 0.35,
     metalness: 0.1,
   });
-  // Every solid surface can be carved: carved cells are cut away, and this
-  // earth inside each solid is what shows through the hole.
   for (const material of [floorMat, blockMat, blockAltMat, crateMat]) {
+    // A grave is dug into whatever the body died on, so every standing surface
+    // - floor, dais, outpost, block, crate top - has to be able to open. The cut
+    // is height-limited per grave, so it never reaches through a platform.
+    installPitShader(material);
+    // Every solid surface can also be carved: carved cells are cut away, and
+    // this earth inside each solid is what shows through the hole.
     installDamageShader(material);
   }
 
@@ -175,13 +177,16 @@ function addCenterMark(group: THREE.Group, arena: Arena): void {
   const cx = (dais.min.x + dais.max.x) / 2;
   const cz = (dais.min.z + dais.max.z) / 2;
   const y = dais.max.y + 0.012;
-  const material = new THREE.MeshBasicMaterial({
+    const material = new THREE.MeshBasicMaterial({
     color: 0xff3355,
     transparent: true,
     opacity: 0.4,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
+  // A grave dug in the dais must take the paint with it, or the mark hangs in
+  // the air across the hole.
+  installPitShader(material);
 
   for (const [inner, outer] of [[2.3, 2.52], [1.0, 1.12]] as const) {
     const ring = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 48), material);
@@ -213,6 +218,8 @@ function addSpawnPads(group: THREE.Group, spawns: ArenaSpawn[]): void {
     side: THREE.DoubleSide,
     depthWrite: false,
   });
+  // Same as the centre mark: a pad ring is floor paint, so a grave takes it too.
+  installPitShader(material);
 
   for (const spawn of spawns) {
     const ring = new THREE.Mesh(ringGeo, material);

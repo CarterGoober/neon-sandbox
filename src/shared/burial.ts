@@ -45,6 +45,9 @@ export const PIT = {
   layers: 3,
 } as const;
 
+/** How far the cavity goes below the surface: one cell for each layer. */
+export const PIT_DEPTH = PIT.layers * PIT.cell;
+
 /** Elliptical radius of a cell: 0 at the centre, 1 on the rim. */
 export function cellRadius(col: number, row: number): number {
   return Math.hypot(col / PIT.halfWidth, row / PIT.halfLength);
