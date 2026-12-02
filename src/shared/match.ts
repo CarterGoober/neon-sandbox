@@ -551,7 +551,12 @@ export class Match {
       } else {
         // Rounds bite into the world where they land.
         const chip = this.arena.destruction.carve(trace.point, CHIP_RADIUS, CHIP_CELLS);
-        if (chip.length > 0) this.events.push({ type: 'chip', at: trace.point, carve: 0.42 });
+        if (chip.length > 0) {
+          // A hole can take a wall's footing with it. Sending the exact cells
+          // keeps the collapse identical on every client and in practice.
+          const fallen = this.arena.destruction.collapse(chip);
+          this.events.push({ type: 'chip', at: trace.point, carve: CHIP_RADIUS, collapse: fallen });
+        }
       }
       rays.push(ray);
     }
@@ -637,6 +642,7 @@ export class Match {
    */
   private explode(rocket: Projectile, at: Vec3, blast: ExplosiveDef): void {
     const cells = this.arena.destruction.carve(at, blast.carve, BLAST_CELL_CAP);
+    const fallen = this.arena.destruction.collapse(cells);
     this.events.push({
       type: 'explosion',
       by: rocket.ownerId,
@@ -645,6 +651,7 @@ export class Match {
       radius: blast.radius,
       carve: blast.carve,
       cells: cells.length,
+      collapse: fallen,
     });
 
     const owner = this.getPlayer(rocket.ownerId);

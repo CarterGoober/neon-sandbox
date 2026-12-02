@@ -4,7 +4,7 @@ import { createView } from './render/scene';
 import { buildArena } from './render/arena';
 import { CharacterView, paletteForTeam } from './render/character';
 import { Effects } from './render/effects';
-import { Crater, Debris, RocketView, syncDamage } from './render/damage';
+import { Crater, Debris, GRAVEL, RocketView, syncDamage } from './render/damage';
 import { BLAST_CELL_CAP } from '../shared/match';
 import { stationAt } from '../shared/stations';
 import { armouryAt, armouryBoard } from '../shared/armoury';
@@ -1200,7 +1200,14 @@ function handleEvents(events: SimEvent[]): void {
       effects.explosion(event.at, event.radius);
       // The wall's own surface cells come loose as blocks; the rest is dust.
       debris.release(arena.destruction.surface(blasted), event.at);
-      debris.burst(event.at, 16, 0x8b7355, 7);
+      debris.burst(event.at, 16, GRAVEL.dust, 7);
+      // Whatever lost its footing above the blast comes down too, from the exact
+      // list the server used, so every client shows the same collapse.
+      if (event.collapse && event.collapse.length > 0) {
+        arena.destruction.load(event.collapse);
+        debris.release(arena.destruction.surface(event.collapse), event.at, 120);
+        debris.burst(event.at, 10, GRAVEL.dust, 5);
+      }
       const dx = event.at.x - view.camera.position.x;
       const dy = event.at.y - view.camera.position.y;
       const dz = event.at.z - view.camera.position.z;
@@ -1211,7 +1218,12 @@ function handleEvents(events: SimEvent[]): void {
       const chipped = arena.destruction.carve(event.at, event.carve, CHIP_CELLS);
       effects.chip(event.at);
       debris.release(arena.destruction.surface(chipped), event.at, 6);
-      debris.burst(event.at, 3, 0x8b7355, 3);
+      debris.burst(event.at, 3, GRAVEL.dust, 3);
+      if (event.collapse && event.collapse.length > 0) {
+        arena.destruction.load(event.collapse);
+        debris.release(arena.destruction.surface(event.collapse), event.at, 120);
+        debris.burst(event.at, 10, GRAVEL.dust, 5);
+      }
     } else if (event.type === 'kill') {
       const killer = active.getPlayer(event.killerId);
       const victim = active.getPlayer(event.victimId);

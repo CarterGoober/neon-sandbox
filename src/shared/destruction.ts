@@ -35,6 +35,12 @@ export const VOX_BOUNDS = {
 export const CHIP_RADIUS = 0.34;
 export const CHIP_CELLS = 3;
 
+/**
+ * Cells one collapse may take off at once. Big enough for a whole dais top,
+ * small enough that an event stays a few kilobytes.
+ */
+export const COLLAPSE_CELLS = 900;
+
 const { x0, y0, z0, nx, ny, nz } = VOX_BOUNDS;
 
 const cellIndex = (ix: number, iy: number, iz: number): number => ix + nx * (iy + ny * iz);
@@ -127,6 +133,13 @@ export function carveKeys(
   return found.slice(0, cap).map((entry) => entry.key);
 }
 
+/** Cell range covered by one collision box, plus whether it is anchored. */
+interface Span {
+  fixed: boolean;
+  min: CellIndex;
+  max: CellIndex;
+}
+
 export class Destruction {
   /** 1 where a cell is inside a collision box: only those can be destroyed. */
   private solid = new Uint8Array(nx * ny * nz);
@@ -143,6 +156,9 @@ export class Destruction {
   /** The collision boxes the field was built from, for the renderer. */
   private boxes: readonly Aabb[] = [];
 
+  /** Cell range of every box, so a collapse only has to look where it hit. */
+  private readonly spans: Span[] = [];
+
   get solids(): readonly Aabb[] {
     return this.boxes;
   }
@@ -150,6 +166,7 @@ export class Destruction {
   /** Mark every cell covered by the arena's collision boxes. */
   linkSolids(solids: readonly Aabb[]): void {
     this.boxes = solids;
+    this.spans.length = 0;
     for (const box of solids) {
       const minIx = Math.max(0, Math.floor((box.min.x - x0) / VOX));
       const maxIx = Math.min(nx - 1, Math.ceil((box.max.x - x0) / VOX) - 1);
@@ -157,6 +174,11 @@ export class Destruction {
       const maxIy = Math.min(ny - 1, Math.ceil((box.max.y - y0) / VOX) - 1);
       const minIz = Math.max(0, Math.floor((box.min.z - z0) / VOX));
       const maxIz = Math.min(nz - 1, Math.ceil((box.max.z - z0) / VOX) - 1);
+      this.spans.push({
+        fixed: box.fixed === true,
+        min: { ix: minIx, iy: minIy, iz: minIz },
+        max: { ix: maxIx, iy: maxIy, iz: maxIz },
+      });
       for (let iz = minIz; iz <= maxIz; iz++) {
         for (let iy = minIy; iy <= maxIy; iy++) {
           for (let ix = minIx; ix <= maxIx; ix++) this.solid[cellIndex(ix, iy, iz)] = 1;
@@ -212,6 +234,106 @@ export class Destruction {
     return out;
   }
 
+  /**
+   * Everything that lost its footing: after `after` was carved, every remaining
+   * cell of the boxes it touched is checked for a path down to its own base
+   * course. Cells with no such path are marked dead and returned, lowest course
+   * first and capped, so the same numbers can be replayed on every client.
+   *
+   * Boxes flagged `fixed` (the floor and the map walls) never collapse, and side
+   * contacts do not count as support: a wall course shot out drops the rest, it
+   * does not hang off its neighbours.
+   */
+  collapse(after: readonly number[]): number[] {
+    if (after.length === 0 || this.spans.length === 0) return [];
+    const touched = new Set<Span>();
+    for (const key of after) {
+      const { ix, iy, iz } = indicesOf(key);
+      for (const span of this.spans) {
+        if (span.fixed) continue;
+        if (ix < span.min.ix || ix > span.max.ix) continue;
+        if (iy < span.min.iy || iy > span.max.iy) continue;
+        if (iz < span.min.iz || iz > span.max.iz) continue;
+        touched.add(span);
+      }
+    }
+    if (touched.size === 0) return [];
+
+    const falling: number[] = [];
+    for (const span of touched) falling.push(...this.unsupported(span));
+    if (falling.length === 0) return [];
+
+    falling.sort((a, b) => indicesOf(a).iy - indicesOf(b).iy || a - b);
+    const cut = falling.slice(0, COLLAPSE_CELLS);
+    for (const key of cut) {
+      if (this.dead.has(key)) continue;
+      this.dead.add(key);
+      this.fresh.push(key);
+    }
+    cut.sort((a, b) => a - b);
+    this.version++;
+    return cut;
+  }
+
+  /** Cells of a box still standing that cannot reach the box's base course. */
+  private unsupported(span: Span): number[] {
+    const { min, max } = span;
+    const w = max.ix - min.ix + 1;
+    const h = max.iy - min.iy + 1;
+    const d = max.iz - min.iz + 1;
+    const seen = new Uint8Array(w * h * d);
+    const at = (ix: number, iy: number, iz: number): number =>
+      ix - min.ix + w * (iy - min.iy + h * (iz - min.iz));
+    const standing = (ix: number, iy: number, iz: number): boolean =>
+      this.solidAt(ix, iy, iz) && !this.dead.has(cellIndex(ix, iy, iz));
+
+    const queue: number[] = [];
+    for (let iz = min.iz; iz <= max.iz; iz++) {
+      for (let ix = min.ix; ix <= max.ix; ix++) {
+        if (!standing(ix, min.iy, iz)) continue;
+        const index = at(ix, min.iy, iz);
+        if (seen[index]) continue;
+        seen[index] = 1;
+        queue.push(index);
+      }
+    }
+
+    while (queue.length > 0) {
+      const index = queue.pop() as number;
+      const ix = min.ix + (index % w);
+      const iy = min.iy + (Math.floor(index / w) % h);
+      const iz = min.iz + Math.floor(index / (w * h));
+      const step = (nx2: number, ny2: number, nz2: number): void => {
+        if (nx2 < min.ix || nx2 > max.ix) return;
+        if (ny2 < min.iy || ny2 > max.iy) return;
+        if (nz2 < min.iz || nz2 > max.iz) return;
+        if (!standing(nx2, ny2, nz2)) return;
+        const n = at(nx2, ny2, nz2);
+        if (seen[n]) return;
+        seen[n] = 1;
+        queue.push(n);
+      };
+      step(ix + 1, iy, iz);
+      step(ix - 1, iy, iz);
+      step(ix, iy + 1, iz);
+      step(ix, iy - 1, iz);
+      step(ix, iy, iz + 1);
+      step(ix, iy, iz - 1);
+    }
+
+    const out: number[] = [];
+    for (let iz = min.iz; iz <= max.iz; iz++) {
+      for (let iy = min.iy; iy <= max.iy; iy++) {
+        for (let ix = min.ix; ix <= max.ix; ix++) {
+          if (!standing(ix, iy, iz)) continue;
+          if (seen[at(ix, iy, iz)]) continue;
+          out.push(cellIndex(ix, iy, iz));
+        }
+      }
+    }
+    return out;
+  }
+
   private solidAt(ix: number, iy: number, iz: number): boolean {
     if (ix < 0 || ix >= nx || iy < 0 || iy >= ny || iz < 0 || iz >= nz) return false;
     return this.solid[cellIndex(ix, iy, iz)] === 1;
@@ -220,6 +342,11 @@ export class Destruction {
   /** Remove everything inside a sphere. Returns how many new cells went. */
   carve(center: Vec3, radius: number, cap = 320): number[] {
     const keys = carveKeys(center, radius, cap, this.solid);
+    // A shot can land exactly on a cell corner, where the chip sphere is smaller
+    // than the distance to any cell centre. The cell it landed in always goes,
+    // so every hit leaves a mark instead of silently doing nothing.
+    const own = keyAt(center.x, center.y, center.z);
+    if (this.solid[own] === 1 && !keys.includes(own)) keys.unshift(own);
     const added: number[] = [];
     for (const key of keys) {
       if (this.dead.has(key)) continue;

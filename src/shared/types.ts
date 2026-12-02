@@ -7,6 +7,11 @@ export interface Vec3 {
 export interface Aabb {
   min: Vec3;
   max: Vec3;
+  /**
+   * Ground that never loses its footing: the floor and the map walls. It can
+   * still be shot and carved, but a hole in it never brings anything down.
+   */
+  fixed?: boolean;
 }
 
 export type HitZone = 'head' | 'torso' | 'legs';
@@ -165,7 +170,11 @@ export interface Projectile {
 export type SimEvent =
   | { type: 'shot'; playerId: string; weaponId: string; rays: ShotRay[] }
   | { type: 'rocket'; playerId: string; weaponId: string; at: Vec3; dir: Vec3 }
-  /** A blast: clients carve the same crater from these numbers, no extra data. */
+  /**
+   * A blast: clients carve the same crater from these numbers, no extra data.
+   * `collapse` is the exact list of cells that lost their footing, so the
+   * falling pieces land the same way on every client.
+   */
   | {
       type: 'explosion';
       by: string;
@@ -174,9 +183,10 @@ export type SimEvent =
       radius: number;
       carve: number;
       cells: number;
+      collapse?: number[];
     }
   /** A bullet chipped the world rather than a player. */
-  | { type: 'chip'; at: Vec3; carve: number }
+  | { type: 'chip'; at: Vec3; carve: number; collapse?: number[] }
   | {
       type: 'hit';
       playerId: string;

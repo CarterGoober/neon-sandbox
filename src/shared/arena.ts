@@ -44,13 +44,14 @@ export function createSandboxArena(): Arena {
   const solids: Aabb[] = [];
   const trims: ArenaTrim[] = [];
 
-  // Floor and surrounding walls.
-  solids.push(box(0, -1, 0, 46, 2, 46));
+  // Floor and surrounding walls. They can be shot full of holes, but the map's
+  // own ground and edges never lose their footing.
+  solids.push({ ...box(0, -1, 0, 46, 2, 46), fixed: true });
   const wallHeight = 6;
-  solids.push(box(0, wallHeight / 2, -23.5, 47, wallHeight, 1));
-  solids.push(box(0, wallHeight / 2, 23.5, 47, wallHeight, 1));
-  solids.push(box(-23.5, wallHeight / 2, 0, 1, wallHeight, 47));
-  solids.push(box(23.5, wallHeight / 2, 0, 1, wallHeight, 47));
+  solids.push({ ...box(0, wallHeight / 2, -23.5, 47, wallHeight, 1), fixed: true });
+  solids.push({ ...box(0, wallHeight / 2, 23.5, 47, wallHeight, 1), fixed: true });
+  solids.push({ ...box(-23.5, wallHeight / 2, 0, 1, wallHeight, 47), fixed: true });
+  solids.push({ ...box(23.5, wallHeight / 2, 0, 1, wallHeight, 47), fixed: true });
 
   // Neon base stripe hugging the walls.
   const stripe = 0.16;

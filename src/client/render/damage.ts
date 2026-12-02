@@ -129,6 +129,10 @@ export class Crater {
     color: 0xffffff,
     roughness: 1,
     metalness: 0,
+    // A hole's walls face inward, so the sun barely reaches them. A faint grey
+    // fill keeps a shot-out pit reading as dark stone instead of a black void.
+    emissive: 0x24282c,
+    emissiveIntensity: 1,
   });
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
@@ -237,7 +241,7 @@ export class Crater {
           this.mesh.setMatrixAt(n, this.m);
           // A hole is packed earth, not the colour of the block that was cut:
           // the pit's floor catches the light, its walls sit in shadow.
-          const base = axis === 1 && sign > 0 ? 0x6b4f36 : 0x4a3626;
+          const base = axis === 1 && sign > 0 ? GRAVEL.holeFloor : GRAVEL.holeWall;
           const shade = 0.9 + ((key * 37) % 11) / 90;
           this.colour.setHex(base).multiplyScalar(shade);
           this.mesh.setColorAt(n, this.colour);
@@ -276,6 +280,23 @@ function cellBox(boxes: readonly Aabb[], x: number, y: number, z: number): Aabb 
   return best;
 }
 
+/**
+ * What broken ground looks like, everywhere: gravel grey, not brown earth, so a
+ * hole reads as cut stone against the cream arena. One palette keeps the crater,
+ * the falling blocks and the dust bursts from drifting apart.
+ */
+export const GRAVEL = {
+  /** Dust thrown out of a fresh impact. */
+  dust: 0x4b4f53,
+  /** Knocked-loose blocks: the lit top course, the mid wall, the dark base. */
+  chipHigh: 0x565c63,
+  chipMid: 0x474c52,
+  chipLow: 0x33373b,
+  /** Inside of a hole: the floor catches light, the walls sit in shadow. */
+  holeFloor: 0x6a7076,
+  holeWall: 0x4b5055,
+} as const;
+
 /* --------------------------------------------------------------- debris */
 
 interface Chunk {
@@ -294,9 +315,9 @@ const DEBRIS_CAP = 420;
 
 /** Colour of a knocked-loose cell by how high it sat in the world. */
 function blockTint(y: number): number {
-  if (y > 0.32) return 0xeae3d1;
-  if (y > -0.62) return 0xd9d0bc;
-  return 0x4a3626;
+  if (y > 0.32) return GRAVEL.chipHigh;
+  if (y > -0.62) return GRAVEL.chipMid;
+  return GRAVEL.chipLow;
 }
 
 /**
@@ -311,7 +332,7 @@ export class Debris {
   private readonly quat = new THREE.Quaternion();
   private readonly euler = new THREE.Euler();
   private readonly size = new THREE.Vector3();
-  private color = new THREE.Color(0x7a5c3f);
+  private color = new THREE.Color(GRAVEL.dust);
   private cursor = 0;
 
   constructor(scene: THREE.Scene) {
@@ -341,7 +362,7 @@ export class Debris {
   }
 
   /** Throw a burst of dust out of a point. */
-  burst(at: Vec3, count: number, tint = 0x7a5c3f, speed = 5): void {
+  burst(at: Vec3, count: number, tint: number = GRAVEL.dust, speed = 5): void {
     this.color.setHex(tint);
     let spawned = 0;
     let painted = false;

@@ -1,4 +1,6 @@
 import type { Arena } from './arena';
+import { VOX } from './destruction';
+import type { Destruction } from './destruction';
 import type { Aabb, GunDef, HitZone, MeleeDef, PlayerState, Vec3 } from './types';
 import { clamp, cross, dot, normalize, rightFromYaw, sub, yawPitchTo } from './math';
 import { forwardFromYawPitch } from './math';
@@ -163,6 +165,40 @@ export interface TraceResult {
   zone?: HitZone;
 }
 
+/** How finely a ray is walked through the cells of a box it entered. */
+const PROBE_STEP = VOX * 0.6;
+const MAX_PROBES = 40;
+
+/**
+ * Where a ray first meets material inside a box, or null if it crosses the
+ * whole thing through cells that are already gone.
+ *
+ * A missing first cell does not open a wall: the ray walks the cells it passes
+ * through and stops at the first one still standing. That is what makes a hole
+ * a real hole - it only lets shots through as deep as it has been dug, so a
+ * screen or a pillar has to be shot through course by course.
+ */
+function firstSolidAlong(
+  origin: Vec3,
+  dir: Vec3,
+  from: number,
+  solid: Aabb,
+  destruction: Destruction,
+): number | null {
+  let t = from + 0.02;
+  for (let i = 0; i < MAX_PROBES; i++, t += PROBE_STEP) {
+    const p = {
+      x: origin.x + dir.x * t,
+      y: origin.y + dir.y * t,
+      z: origin.z + dir.z * t,
+    };
+    // Left the box without meeting anything: the shot crosses it.
+    if (!containsPoint(p, solid)) return null;
+    if (!destruction.isOpen(p.x, p.y, p.z)) return t;
+  }
+  return null;
+}
+
 /**
  * Hitscan trace: nearest world geometry or player hurtbox wins. A ray that
  * begins inside a solid is swallowed by it: a shot can never cross cover just
@@ -189,20 +225,13 @@ export function traceShot(
     }
     const t = rayAabb(origin, dir, solid, best);
     if (t !== null && t < best) {
-      // A hole in the box lets the ray through instead of stopping it.
-      if (
-        destruction &&
-        destruction.isOpen(
-          origin.x + dir.x * (t + 0.06),
-          origin.y + dir.y * (t + 0.06),
-          origin.z + dir.z * (t + 0.06),
-        )
-      ) {
-        continue;
+      const hit = destruction ? firstSolidAlong(origin, dir, t, solid, destruction) : t;
+      if (hit === null) continue;
+      if (hit < best) {
+        best = hit;
+        targetId = undefined;
+        zone = undefined;
       }
-      best = t;
-      targetId = undefined;
-      zone = undefined;
     }
   }
 

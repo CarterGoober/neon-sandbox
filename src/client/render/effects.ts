@@ -75,8 +75,8 @@ export class Effects {
 
   /** A bullet chewed a chip out of the world. */
   chip(at: Vec3): void {
-    this.addPuff(at, 0.26, 0.3, 0x9a7f5c, 0.5, 1.7);
-    this.hitSpark(at, 0xc8a97a, 2);
+    this.addPuff(at, 0.26, 0.3, 0x8f9497, 0.5, 1.7);
+    this.hitSpark(at, 0xd6dadd, 2);
   }
 
   /**
@@ -87,7 +87,7 @@ export class Effects {
     const scale = Math.max(1, radius / 4.4);
     this.addPuff(at, 1.5 * scale, 0.16, 0xfff2c4, 0.4, 3.4);
     this.addPuff(at, 2.5 * scale, 0.32, 0xffb14a, 0.8, 2.6);
-    this.addPuff(at, 3.0 * scale, 0.85, 0x8d8272, 1.5, 1.5);
+    this.addPuff(at, 3.0 * scale, 0.85, 0x93989b, 1.5, 1.5);
     this.addPuff(at, 2.2 * scale, 1.25, 0x554f47, 2.1, 1.05);
     this.hitSpark(at, 0xffc75a, 10);
     this.flash.position.set(at.x, at.y + 0.4, at.z);

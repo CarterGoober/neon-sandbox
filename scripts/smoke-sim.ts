@@ -26,7 +26,7 @@ import {
   pitState,
 } from '../src/shared/burial';
 import { MOVE, stepMovement } from '../src/shared/movement';
-import { Destruction } from '../src/shared/destruction';
+import { CHIP_CELLS, CHIP_RADIUS, Destruction } from '../src/shared/destruction';
 import { GUN_LADDER, isUnlocked, nextGun, nextUnlock } from '../src/shared/unlocks';
 import { PLAYER_LOADOUT, WEAPONS } from '../src/shared/weapons';
 import { banksWin } from '../src/client/profile';
@@ -1424,6 +1424,97 @@ function input(partial: Partial<InputFrame>): InputFrame {
       'a wall blown open is a doorway, an intact wall is not',
       blocked > -22.9 && through < -23.4,
       `stopped at z ${blocked.toFixed(2)} intact, reached z ${through.toFixed(2)} after the blast`,
+    );
+  }
+
+  // Depth: a hole only lets a shot through as far as it has been dug out.
+  {
+    const deep = createSandboxArena();
+    const d = deep.destruction;
+    const from: Vec3 = { x: 0, y: 1.3, z: 20 };
+    const at: Vec3 = { x: 0, y: 0, z: -1 };
+    const probe = (): number => traceShot(from, at, 40, deep, [], 'probe').distance;
+
+    const intact = probe();
+    check(
+      'an intact spawn screen stops a shot',
+      intact > 5 && intact < 8,
+      `ray stopped at ${intact.toFixed(2)} m`,
+    );
+
+    // One round bites the near course only; the screen is 0.9 m thick.
+    const chipped = d.carve({ x: 0, y: 1.3, z: 20 - intact }, CHIP_RADIUS, CHIP_CELLS);
+    const afterOne = probe();
+    check(
+      'one chip does not open a wall',
+      chipped.length > 0 && afterOne < 9,
+      `${chipped.length} cells chipped, ray still stopped at ${afterOne.toFixed(2)} m`,
+    );
+
+    // A shot that lands exactly on a cell corner still has to bite.
+    const corner = createSandboxArena();
+    const cornerCells = corner.destruction.carve({ x: 0.5, y: 1.5, z: 13.0 }, CHIP_RADIUS, CHIP_CELLS);
+    check(
+      'a shot on a cell corner still takes a chip',
+      cornerCells.length > 0,
+      `${cornerCells.length} cells chipped at the corner`,
+    );
+
+    // Keep shooting the same spot: the channel has to reach the far face.
+    let through = afterOne;
+    let shots = 1;
+    while (shots < 8 && through < 9) {
+      d.carve({ x: 0, y: 1.3, z: 20 - through }, CHIP_RADIUS, CHIP_CELLS);
+      through = probe();
+      shots++;
+    }
+    check(
+      'shooting out the whole thickness opens the screen',
+      through > 9 && shots >= 2,
+      `${shots} shots drilled through, ray now ${through.toFixed(2)} m`,
+    );
+  }
+
+  // Collapse: shoot out an obstacle's footing and what is above it comes down.
+  {
+    const ground = createSandboxArena();
+    const d = ground.destruction;
+    const base = d.carve({ x: 8.5, y: 0.25, z: 8.5 }, 1.4, 60);
+    const fallen = d.collapse(base);
+    check(
+      'a crate whose footing is shot out collapses',
+      base.length > 0 && fallen.length > 0,
+      `${base.length} cells carved, ${fallen.length} lost their support`,
+    );
+    check(
+      'collapsed cells are gone from the field',
+      fallen.every((key) => d.isDeadKey(key)) && d.size === base.length + fallen.length,
+      `${d.size} cells dead in total`,
+    );
+
+    const twin = createSandboxArena();
+    const twinBase = twin.destruction.carve({ x: 8.5, y: 0.25, z: 8.5 }, 1.4, 60);
+    const twinFallen = twin.destruction.collapse(twinBase);
+    check(
+      'a collapse lands the same way on every client',
+      twinFallen.length === fallen.length && twinFallen.every((key, i) => key === fallen[i]),
+      `${twinFallen.length} cells, identical list`,
+    );
+
+    const nick = createSandboxArena();
+    const side = nick.destruction.carve({ x: 7.65, y: 0.9, z: 8.5 }, CHIP_RADIUS, CHIP_CELLS);
+    check(
+      'a chip in the side of a crate drops nothing',
+      side.length > 0 && nick.destruction.collapse(side).length === 0,
+      `${side.length} cells chipped, nothing fell`,
+    );
+
+    const anchored = createSandboxArena();
+    const floorCells = anchored.destruction.carve({ x: 20, y: -0.1, z: 20 }, 1.2, 80);
+    check(
+      'the floor and the map walls never collapse',
+      floorCells.length > 0 && anchored.destruction.collapse(floorCells).length === 0,
+      `${floorCells.length} cells shot out of the floor, nothing fell`,
     );
   }
 
