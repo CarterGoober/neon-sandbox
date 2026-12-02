@@ -73,6 +73,10 @@ export class HostTransport implements Transport {
         this.match.setLoadout('guest', message.loadout);
         return;
       }
+      if (message.t === 'pose' && typeof message.pose === 'string') {
+        this.match.setPose('guest', message.pose);
+        return;
+      }
       if (message.t === 'bye') this.end('disconnect');
     };
     this.link.onClose = () => this.end('disconnect');
@@ -154,6 +158,10 @@ export class HostTransport implements Transport {
 
   setLoadout(loadout: string[]): void {
     this.match.setLoadout(this.localId, loadout);
+  }
+
+  setPose(pose: string): void {
+    this.match.setPose(this.localId, pose);
   }
 
   dispose(): void {

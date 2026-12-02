@@ -7,6 +7,8 @@ import type { InputFrame } from '../src/shared/types';
 export interface WarmupPeer {
   readonly playerId: string;
   readonly name: string;
+  /** Equipped lobby pose, carried in from the session. */
+  pose: string;
   send(message: ServerMessage): void;
 }
 
@@ -49,7 +51,12 @@ export class Warmup {
     this.peers.set(peer.playerId, peer);
     const spawns = this.match.arena.hubSpawns;
     const spawn = spawns[(this.peers.size - 1) % spawns.length];
-    const player = this.match.addPlayer({ id: peer.playerId, name: peer.name, team: 0 });
+    const player = this.match.addPlayer({
+      id: peer.playerId,
+      name: peer.name,
+      team: 0,
+      pose: peer.pose,
+    });
     if (spawn) {
       player.pos = { ...spawn.pos };
       player.yaw = spawn.yaw;
@@ -58,6 +65,11 @@ export class Warmup {
     this.match.drainEvents();
     peer.send({ t: 'warmup', playerId: peer.playerId });
     this.sendSnapshot(peer);
+  }
+
+  /** A pose change reaches the shared lobby world at once, for everyone. */
+  setPose(playerId: string, pose: string): void {
+    this.match.setPose(playerId, pose);
   }
 
   remove(playerId: string): void {

@@ -77,6 +77,10 @@ export class LocalTransport implements Transport {
     this.match.setLoadout(this.localId, loadout);
   }
 
+  setPose(pose: string): void {
+    this.match.setPose(this.localId, pose);
+  }
+
   dispose(): void {
     // Nothing to release: the match belongs to this tab.
   }

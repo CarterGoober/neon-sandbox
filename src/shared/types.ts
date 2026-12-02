@@ -112,6 +112,8 @@ export interface PlayerState {
   team: number;
   isBot: boolean;
   styleId: string;
+  /** Lobby pose id. Cosmetic, and replicated so other players see the pick. */
+  pose: string;
 
   pos: Vec3;
   vel: Vec3;

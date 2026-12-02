@@ -40,6 +40,8 @@ interface Session extends RoomPeer {
   ready: boolean;
   /** What this session wants to play; it is only paired with the same format. */
   format: MatchFormat;
+  /** Equipped lobby pose: kept here so it survives a rejoin and a new duel. */
+  pose: string;
 }
 
 /** Players one room holds for each format. */
@@ -201,6 +203,7 @@ export function startServer(
       queuedAt: 0,
       ready: false,
       format: '1v1',
+      pose: 'ready',
       send: (message: ServerMessage) => send(session.ws, message),
     };
     byToken.set(token, session);
@@ -584,6 +587,13 @@ export function startServer(
           // The match validates the pick and the phase; the lobby has no loadout.
           // Wins live in the browser, so the server cannot check what is earned.
           if (session.room) session.room.match.setLoadout(session.playerId, message.loadout);
+          break;
+        case 'pose':
+          // Cosmetic. The match checks the id against the ladder, and the
+          // session keeps it so the next room starts with the same stance.
+          session.pose = message.pose;
+          if (session.room) session.room.match.setPose(session.playerId, message.pose);
+          else warmup.setPose(session.playerId, message.pose);
           break;
         default:
           break;

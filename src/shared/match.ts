@@ -15,6 +15,7 @@ import type {
   Vec3,
 } from './types';
 import { DEFAULT_LOADOUT, PLAYER_LOADOUT, WEAPONS, initialAmmo } from './weapons';
+import { POSES } from './poses';
 import { MOVE, stepMovement } from './movement';
 import { CHIP_CELLS, CHIP_RADIUS } from './destruction';
 import {
@@ -50,6 +51,8 @@ export interface AddPlayerOptions {
   difficulty?: BotDifficulty;
   loadout?: string[];
   styleId?: string;
+  /** Lobby pose carried into the match, so opponents see the pick. */
+  pose?: string;
 }
 
 function clonePlayer(p: PlayerState): PlayerState {
@@ -142,6 +145,7 @@ export class Match {
       team: opts.team,
       isBot: opts.isBot ?? false,
       styleId: opts.styleId ?? 'standard',
+      pose: opts.pose ?? 'ready',
       pos: { ...spawn.pos },
       vel: v3(),
       yaw: spawn.yaw,
@@ -191,6 +195,17 @@ export class Match {
    * match-limited weapon keeps the rounds it has left even while it is stowed -
    * so the tube can move between slots but never gains rockets.
    */
+  /**
+   * Cosmetic stance, validated against the ladder so a tampered client cannot
+   * put an unknown id on the wire. No gameplay reads it.
+   */
+  setPose(id: string, pose: string): boolean {
+    const player = this.players.find((p) => p.id === id);
+    if (!player || !POSES.some((entry) => entry.id === pose)) return false;
+    player.pose = pose;
+    return true;
+  }
+
   setLoadout(id: string, loadout: string[]): boolean {
     if (this.phase !== 'intermission' && this.phase !== 'countdown') return false;
     const p = this.getPlayer(id);

@@ -372,6 +372,7 @@ const IDLE_PLAYER: Omit<PlayerState, 'id' | 'name' | 'pos' | 'yaw'> = {
   team: 0,
   isBot: false,
   styleId: 'standard',
+  pose: 'ready',
   vel: { x: 0, y: 0, z: 0 },
   pitch: 0,
   onGround: true,
@@ -429,6 +430,7 @@ function syncHubBodies(states: PlayerState[], selfId: string, dt: number): void 
       view.scene.add(body.root);
       hubBodies.set(state.id, body);
     }
+    if (typeof state.pose === 'string') body.setPose(state.pose);
     body.update(state, dt);
   }
   for (const [id, body] of hubBodies) {
@@ -490,7 +492,7 @@ function startHubWalk(): void {
 
 const characterViews = new Map<string, CharacterView>();
 
-function syncViews(states: PlayerState[], dt: number): void {
+function syncViews(states: PlayerState[], dt: number, selfId: string): void {
   const present = new Set<string>();
   for (const state of states) {
     present.add(state.id);
@@ -500,6 +502,9 @@ function syncViews(states: PlayerState[], dt: number): void {
       view.scene.add(cv.root);
       characterViews.set(state.id, cv);
     }
+    // The local body's pose is the one this tab just equipped; a snapshot that
+    // has not caught up yet must not flip it back.
+    if (typeof state.pose === 'string' && state.id !== selfId) cv.setPose(state.pose);
     cv.update(state, dt);
   }
   for (const [id, cv] of characterViews) {
@@ -556,6 +561,8 @@ function clearViews(): void {
 function activate(next: Transport): void {
   transport?.dispose();
   transport = next;
+  // Every body this transport will show starts in the pose this tab equipped.
+  next.setPose(pose.id);
   clearViews();
   // A new match starts on an intact map: only the round-to-round damage stands.
   arena.destruction.clear();
@@ -610,11 +617,12 @@ function showResult(result: MatchResult): void {
   const practice = active?.mode === 'practice';
   const before = wins;
   if (first && banksWin(won, practice, result.reason)) wins = bankWin();
-  // Kills are earned whatever the scoreline says, but practice bots are cheap
-  // and would open every pose in a couple of minutes.
+  // Kills are earned whatever the scoreline says, and practice is where most
+  // players will earn them, so unlike wins they bank there too. Poses are
+  // cosmetic; the gun ladder still only pays for a real win.
   const beforeKills = kills;
-  if (first && !practice) {
-    kills = bankKills(me?.kills ?? 0);
+  if (first && me) {
+    kills = bankKills(me.kills);
     if (kills !== beforeKills) renderPoses();
   }
   showingResult = true;
@@ -1120,6 +1128,7 @@ function equipPose(id: string): void {
   pose = next;
   writePose(next.id);
   hubView.setPose(next.id);
+  transport?.setPose(next.id);
   audio.ui();
   renderPoses();
 }
@@ -1295,7 +1304,7 @@ function frame(nowMs: number): void {
     renderArmoury(atArmoury);
   }
 
-  if (inMatch) syncViews(states, dt);
+  if (inMatch) syncViews(states, dt, active?.localId ?? '');
   else syncHubBodies(states, active?.localId ?? '', dt);
 
   const walking = inHub && local !== null && input.isLocked;

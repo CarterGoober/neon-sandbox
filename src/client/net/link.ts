@@ -9,6 +9,7 @@ export type PeerMessage =
   | { t: 'start'; opponent: string }
   | { t: 'input'; frame: InputFrame }
   | { t: 'loadout'; loadout: string[] }
+  | { t: 'pose'; pose: string }
   | { t: 'snapshot'; snapshot: Snapshot; ack: number; events: SimEvent[] }
   | { t: 'over'; winner: number; rounds: [number, number]; reason: 'rounds' | 'disconnect' }
   | { t: 'bye' };
@@ -68,6 +69,7 @@ export function parsePeerMessage(raw: unknown): PeerMessage | null {
     case 'start':
     case 'input':
     case 'loadout':
+    case 'pose':
     case 'snapshot':
     case 'over':
     case 'bye':

@@ -55,6 +55,8 @@ export class SocketTransport implements Transport {
   localId = '';
   /** True while the server's lobby warmup owns us: a body, not a duel. */
   inWarmup = false;
+  /** Equipped pose, re-sent when a socket or a duel appears. */
+  private pose = 'ready';
   /** Roster id from the welcome, known before a match gives us a player id. */
   selfId = '';
   /**
@@ -179,6 +181,15 @@ export class SocketTransport implements Transport {
 
   setLoadout(loadout: string[]): void {
     this.send({ t: 'loadout', loadout });
+  }
+
+  /**
+   * Kept here, not just sent: the pose has to reach a socket that is not open
+   * yet, and the duel player the server creates when a room starts.
+   */
+  setPose(pose: string): void {
+    this.pose = pose;
+    this.send({ t: 'pose', pose });
   }
 
   /**
@@ -347,6 +358,8 @@ export class SocketTransport implements Transport {
       case 'welcome':
         this.token = message.token;
         this.selfId = message.id;
+        // The lobby body and any duel it starts should be posed from the start.
+        this.send({ t: 'pose', pose: this.pose });
         this.resuming = false;
         this.events.onWelcome?.(message.token);
         if (message.version !== PROTOCOL_VERSION) {
@@ -380,6 +393,7 @@ export class SocketTransport implements Transport {
         this.localId = message.info.playerId;
         this.wantQueue = false;
         this.resetSession();
+        this.send({ t: 'pose', pose: this.pose });
         this.events.onMatch?.(message.info);
         return;
       case 'snapshot':

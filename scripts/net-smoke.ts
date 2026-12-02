@@ -192,6 +192,7 @@ function me(client: TestClient): import('../src/shared/types').PlayerState | und
   const peer = (playerId: string, name: string) => ({
     playerId,
     name,
+    pose: 'ready',
     send: (message: ServerMessage) => messages.push(message),
   });
   room.join(peer('a', 'ALPHA'), 0);
@@ -248,6 +249,7 @@ function me(client: TestClient): import('../src/shared/types').PlayerState | und
   const peer = (playerId: string, name: string) => ({
     playerId,
     name,
+    pose: 'ready',
     send: (message: ServerMessage) => messages.push(message),
   });
   room.join(peer('a', 'ALPHA'), 0);
@@ -271,6 +273,7 @@ function me(client: TestClient): import('../src/shared/types').PlayerState | und
   const peer = (playerId: string, name: string) => ({
     playerId,
     name,
+    pose: 'ready',
     send: (message: ServerMessage) => messages.push(message),
   });
   room.join(peer('r1', 'RED-1'), 0);
@@ -1316,6 +1319,42 @@ await withEnv({ HEARTBEAT_MS: '150', SHUTDOWN_GRACE_MS: '200' }, async () => {
     'SIGTERM exits cleanly',
     stop !== null && stop.code === 0,
     stop === null ? 'no exit within 8s' : `exit ${String(stop.code)} (${String(stop.signal)})`,
+  );
+}
+
+// --- Pose replication: cosmetic, validated, and carried in every snapshot ---
+{
+  const room = new Room('poses', arena, 1, () => undefined);
+  const peer = (playerId: string) => ({
+    playerId,
+    name: playerId.toUpperCase(),
+    pose: 'ready',
+    send: () => undefined,
+  });
+  room.join(peer('a'), 0);
+  room.join(peer('b'), 1);
+  room.start();
+  const a = room.match.players.find((p) => p.id === 'a');
+  check(
+    'a room starts players in the ready pose',
+    a?.pose === 'ready',
+    `pose=${String(a?.pose)}`,
+  );
+  check(
+    'the match accepts a pose from the ladder',
+    room.match.setPose('a', 'salute') && a?.pose === 'salute',
+    `pose=${String(a?.pose)}`,
+  );
+  check(
+    'the match refuses a pose it does not know',
+    !room.match.setPose('a', 'moonwalk') && a?.pose === 'salute',
+    `pose=${String(a?.pose)}`,
+  );
+  const snap = room.match.snapshot();
+  check(
+    'the equipped pose rides in snapshots',
+    snap.players.find((p) => p.id === 'a')?.pose === 'salute',
+    `snapshot pose=${String(snap.players.find((p) => p.id === 'a')?.pose)}`,
   );
 }
 

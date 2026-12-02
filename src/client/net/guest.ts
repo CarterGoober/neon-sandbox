@@ -147,6 +147,10 @@ export class GuestTransport implements Transport {
     this.link.send({ t: 'loadout', loadout });
   }
 
+  setPose(pose: string): void {
+    this.link.send({ t: 'pose', pose });
+  }
+
   releaseInput(): void {
     if (!this.predicted) return;
     this.accumulator = 0;

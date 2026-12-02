@@ -74,6 +74,8 @@ export class CharacterView {
   private recoil = 0;
   /** Which lobby pose the free arms settle into when the body stands still. */
   private pose = 'ready';
+  /** Seconds on its feet without moving or firing; gates the duel stance. */
+  private idleFor = 0;
   /** Seconds spent fallen; drives the grave plot and the body sinking under. */
   private deadFor = 0;
 
@@ -245,6 +247,10 @@ export class CharacterView {
     const speed = Math.hypot(p.vel.x, p.vel.z);
     const moving = speed > 0.6 && p.onGround && !p.sliding;
     this.phase += dt * (moving ? 3.2 + speed * 1.25 : 1.4);
+    // Standing still is the only time a stance can read in a duel: the gun goes
+    // down for a beat and the equipped pose shows, for everyone watching.
+    if (moving || !p.onGround || p.sliding || this.recoil > 0.3) this.idleFor = 0;
+    else this.idleFor += dt;
 
     const lean = p.sliding ? 0.24 : p.onGround ? Math.min(0.15, speed * 0.014) : 0.04;
     const bob = moving ? Math.abs(Math.sin(this.phase)) * 0.035 : Math.sin(this.phase) * 0.012;
@@ -270,7 +276,8 @@ export class CharacterView {
 
     const bobArm = moving ? Math.sin(this.phase * 2) * 0.035 : 0;
 
-    if (this.lobby) {
+    const stance = this.lobby || (this.idleFor > 1.2 && this.pose !== 'ready');
+    if (stance) {
       this.animateLobby(dt, speed, moving);
     } else if (holdingGun) {
       this.armR.rotation.set(1.08 + bobArm - this.recoil * 0.24, 0.08, -0.32);
@@ -284,7 +291,7 @@ export class CharacterView {
     }
 
     // Weapon sits in the right hand for every slot, not just guns.
-    this.hand.visible = !this.lobby;
+    this.hand.visible = !this.lobby && !stance;
     this.hand.position.set(
       holdingGun ? 0.48 : kind === 'melee' ? 0.42 : 0.32,
       holdingGun ? 1.3 : kind === 'melee' ? 1.36 : 1.22,

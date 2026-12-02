@@ -55,7 +55,9 @@ export type ClientMessage =
   | { t: 'ready'; ready: boolean }
   | { t: 'input'; frame: InputFrame }
   /** Swap weapons between rounds; the server refuses it once a round is live. */
-  | { t: 'loadout'; loadout: string[] };
+  | { t: 'loadout'; loadout: string[] }
+  /** Equip a lobby pose; cosmetic, and copied into every snapshot. */
+  | { t: 'pose'; pose: string };
 
 export type ServerMessage =
   | {
@@ -111,6 +113,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'ready':
     case 'input':
     case 'loadout':
+    case 'pose':
       return value as ClientMessage;
     default:
       return null;

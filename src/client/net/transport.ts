@@ -33,5 +33,7 @@ export interface Transport {
   releaseInput(): void;
   /** Ask for a weapon change; only a break between rounds accepts one. */
   setLoadout(loadout: string[]): void;
+  /** Equip a lobby pose; cosmetic, replicated so other players see it. */
+  setPose(pose: string): void;
   dispose(): void;
 }
