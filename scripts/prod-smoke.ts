@@ -77,17 +77,9 @@ function report(title: string): void {
 }
 
 // --- a live site: the page, the bundle it names, and the socket beside it ---
-/**
- * A 200 is not enough: the bundle also has to be this build. The client carries
- * `BUILD_ID` as `BUILD <id>` (HUD footer) and as the bare id constant, and the
- * server reports the same id from /health. The expected id is the live
- * server's own, so the check proves the page served beside the socket is the
- * same release it is running; if the site is static and has no /health, it is
- * this checkout's id, which is what `npm run build` just stamped into the
- * bundle being deployed. The bare id is what the minifier leaves, so that is
- * the marker; "BUILD " is only around it in a template the bundler folds.
- */
-const BUILD_TEXT = (id: string): string => id;
+// A 200 is not enough: the bundle also has to be this build. The id is what the
+// build inlined, so the check proves the page served beside the socket is the
+// same release the server reports from /health.
 
 interface Client {
   ws: WebSocket;
@@ -178,8 +170,8 @@ if (process.argv[2]) {
 
   const script = js ? await fetch(site + js) : null;
   const bundle = script ? await script.text() : '';
-  const marker = BUILD_TEXT(liveBuild);
-  const current = bundle.includes(marker);
+  const marker = liveBuild;
+  const current = bundle.includes(liveBuild);
   check(
     'the live bundle answers 200 and is this build',
     script?.status === 200 && current,

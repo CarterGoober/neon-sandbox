@@ -6,3 +6,4 @@ dist/
 .env
 .env.local
 /freebuff-sites-build/
+serve.local.cmd
