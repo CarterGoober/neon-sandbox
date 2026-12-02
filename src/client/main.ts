@@ -9,7 +9,7 @@ import { BLAST_CELL_CAP } from '../shared/match';
 import { stationAt } from '../shared/stations';
 import { PLAYER_LOADOUT } from '../shared/weapons';
 import { nextGun, nextUnlock } from '../shared/unlocks';
-import { bankWin, readWins } from './profile';
+import { bankWin, banksWin, readWins } from './profile';
 import { CHIP_CELLS } from '../shared/destruction';
 import { Hud } from './ui/hud';
 import { InputController } from './input';
@@ -541,16 +541,20 @@ function matchLabel(info: MatchInfo): string {
  * What the result card says about the gun ladder: the win that just opened a
  * weapon, or how many more wins the next one takes.
  */
-function unlockLine(won: boolean, gainedOne: boolean): string {
+function unlockLine(won: boolean, gainedOne: boolean, practice: boolean): string {
   const total = `${wins} ${wins === 1 ? 'WIN' : 'WINS'}`;
   if (won && gainedOne) {
     const earned = nextUnlock(wins - 1);
     if (earned && earned.unlockWins === wins) return `${total} · UNLOCKED ${earned.name}`;
   }
   const next = nextUnlock(wins);
+  const aim = next
+    ? `${next.name} AT ${next.unlockWins} ${(next.unlockWins ?? 0) - wins === 1 ? 'WIN' : 'WINS'}`
+    : '';
+  // Bots are a warm-up: beating them must not buy the ladder.
+  if (practice && won) return next ? `PRACTICE · ONLY DUELS UNLOCK · ${aim}` : 'PRACTICE · EVERY WEAPON UNLOCKED';
   if (!next) return `${total} · EVERY WEAPON UNLOCKED`;
-  const left = (next.unlockWins ?? 0) - wins;
-  return `${total} · ${next.name} AT ${next.unlockWins} ${left === 1 ? 'WIN' : 'WINS'}`;
+  return `${total} · ${aim}`;
 }
 
 function showResult(result: { winner: number; rounds: [number, number] }): void {
@@ -560,15 +564,18 @@ function showResult(result: { winner: number; rounds: [number, number] }): void 
   // One bank per match: a repeated result call must not count the win twice.
   const first = !showingResult;
   const won = result.winner !== -1 && result.winner === myTeam;
+  // A practice match runs on this tab alone, so its wins do not buy guns: easy
+  // bots fall in seconds and the ladder would mean nothing.
+  const practice = active instanceof LocalTransport;
   const before = wins;
-  if (won && first) wins = bankWin();
+  if (first && banksWin(won, practice)) wins = bankWin();
   showingResult = true;
   document.exitPointerLock();
   if (resultTitle) {
     resultTitle.textContent = result.winner === -1 ? 'DRAW' : won ? 'VICTORY' : 'DEFEAT';
   }
   if (resultScore) resultScore.textContent = `${result.rounds[0]} — ${result.rounds[1]} ROUNDS`;
-  if (resultUnlock) resultUnlock.textContent = unlockLine(won, wins > before);
+  if (resultUnlock) resultUnlock.textContent = unlockLine(won, wins > before, practice);
   show(resultScreen, true);
   applyScreen();
 }

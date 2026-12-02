@@ -503,7 +503,13 @@ export class Match {
     }
 
     p.ammo[slot]--;
-    p.nextFireAt[slot] = this.now + 60 / def.rpm;
+    // Ticks arrive every 1/30 s, but a fast gun's rounds are closer together than
+    // that: carry the remainder of the last interval so a 1400 rpm gun is not
+    // quietly rounded down to the tick rate. A gap longer than one interval (the
+    // trigger was released) restarts the cycle instead of banking shots.
+    const interval = 60 / def.rpm;
+    const previous = p.nextFireAt[slot] ?? 0;
+    p.nextFireAt[slot] = (this.now - previous > interval ? this.now : previous) + interval;
 
     if (def.explosive) {
       this.launchRocket(p, def, slot);

@@ -17,6 +17,15 @@ export function readWins(): number {
   return cached;
 }
 
+/**
+ * Only a won match banks a win, and only a real one: practice runs on this tab
+ * alone against bots, and easy bots fall over in seconds, so bot wins must not
+ * buy the ladder. The result card says so when a practice match is won.
+ */
+export function banksWin(won: boolean, practice: boolean): boolean {
+  return won && !practice;
+}
+
 /** Bank a won match. Returns the new total, which may open a gun. */
 export function bankWin(): number {
   const next = readWins() + 1;

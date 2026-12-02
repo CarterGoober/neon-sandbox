@@ -1,6 +1,13 @@
 import { createSandboxArena } from '../src/shared/arena';
 import type { BotDifficulty } from '../src/shared/bots';
-import { aimAnglesAt, cameraPose, muzzlePosition, pointInAabb, traceShot } from '../src/shared/combat';
+import {
+  aimAnglesAt,
+  cameraPose,
+  gunDamage,
+  muzzlePosition,
+  pointInAabb,
+  traceShot,
+} from '../src/shared/combat';
 import { Match } from '../src/shared/match';
 import {
   BURIAL_PUSH_IN,
@@ -21,9 +28,10 @@ import {
 import { MOVE, stepMovement } from '../src/shared/movement';
 import { Destruction } from '../src/shared/destruction';
 import { GUN_LADDER, isUnlocked, nextGun, nextUnlock } from '../src/shared/unlocks';
-import { PLAYER_LOADOUT } from '../src/shared/weapons';
+import { PLAYER_LOADOUT, WEAPONS } from '../src/shared/weapons';
+import { banksWin } from '../src/client/profile';
 import type { Arena } from '../src/shared/arena';
-import type { Aabb, InputFrame, PlayerState, Vec3 } from '../src/shared/types';
+import type { Aabb, HitZone, InputFrame, PlayerState, Vec3 } from '../src/shared/types';
 
 /**
  * Headless checks against the authoritative simulation (no browser):
@@ -1044,10 +1052,175 @@ function input(partial: Partial<InputFrame>): InputFrame {
     `0 wins: ${fresh.join(' + ')}`,
   );
   check(
+    'only a won duel banks a win, never a practice win',
+    banksWin(true, false) && !banksWin(true, true) && !banksWin(false, false),
+    `won duel ${banksWin(true, false)}, won practice ${banksWin(true, true)}, lost duel ${banksWin(false, false)}`,
+  );
+  check(
     'enough wins put every gun in the cycle',
     veteran.includes('smg') && veteran.includes('dmr') && veteran.includes('minigun'),
     `15 wins: ${veteran.join(' + ')}`,
   );
+}
+
+// --- Scenario I4: every unlockable gun actually shoots in the sim ---
+{
+  const arena = createSandboxArena();
+
+  /** One second of held trigger at a dummy 8 m away, reported as the sim saw it. */
+  const burst = (gunId: string) => {
+    const match = new Match(createSandboxArena(), 31);
+    const shooter = match.addPlayer({
+      id: 'shooter',
+      name: 'SHOOTER',
+      team: 0,
+      loadout: [gunId, 'rifle', 'blade', 'medkit'],
+    });
+    const target = match.addPlayer({ id: 'target', name: 'TARGET', team: 1 });
+    // The east lane: clear of the spawn screen, the outposts and the crates, so
+    // every round measured here reached the body rather than the scenery.
+    shooter.pos = { x: 21.5, y: 0, z: 18 };
+    shooter.vel = { x: 0, y: 0, z: 0 };
+    shooter.yaw = 0;
+    target.pos = { x: 21.5, y: 0, z: 10 };
+    target.vel = { x: 0, y: 0, z: 0 };
+    target.yaw = Math.PI;
+    match.drainEvents();
+
+    let shots = 0;
+    let firstDamage = 0;
+    const hits: Array<{ zone: HitZone; damage: number }> = [];
+    for (let i = 0; i < 30; i++) {
+      const aim = aimAnglesAt(
+        shooter,
+        { x: target.pos.x, y: target.pos.y + 1.05, z: target.pos.z },
+        match.arena,
+      );
+      match.setInput('shooter', input({ yaw: aim.yaw, pitch: aim.pitch, fire: true }));
+      match.setInput('target', input({ yaw: Math.PI }));
+      match.tick(DT);
+      // Keep the dummy up: a kill would end the round and stop the measurement.
+      target.health = 5000;
+      target.alive = true;
+      for (const event of match.drainEvents()) {
+        if (event.type === 'shot' && event.playerId === 'shooter') shots++;
+        if (event.type === 'hit' && event.playerId === 'shooter') {
+          hits.push({ zone: event.zone, damage: event.damage });
+          if (firstDamage === 0) firstDamage = event.damage;
+        }
+      }
+    }
+    return { shots, hits, firstDamage };
+  };
+
+  for (const gunId of ['smg', 'dmr', 'minigun']) {
+    const def = WEAPONS[gunId]!;
+    if (def.slotKind !== 'gun') continue;
+    const { shots, hits } = burst(gunId);
+
+    const listed = def.rpm / 60;
+    check(
+      `${def.name} fires at its listed ${def.rpm} rpm`,
+      Math.abs(shots - listed) <= 2,
+      `${shots} shots in the first 1.0 s (listed ${listed.toFixed(1)}/s)`,
+    );
+
+    // 8 m is inside every falloff window, so each hit must be the table value
+    // scaled only by the zone it landed in.
+    const wanted = (zone: HitZone) => Math.round(gunDamage(def, 8, zone) * 10) / 10;
+    const wrong = hits.filter((hit) => hit.damage !== wanted(hit.zone));
+    check(
+      `${def.name} lands its listed ${def.damage} damage at 8 m`,
+      hits.length > 0 && wrong.length === 0,
+      `${hits.length} hits, ${wrong.length} off the table; torso ${wanted('torso')}, head ${wanted('head')}`,
+    );
+
+    const full = Math.round(gunDamage(def, 5, 'torso') * 10) / 10;
+    const mid = gunDamage(def, (def.falloffStart + def.falloffEnd) / 2, 'torso');
+    const midWanted = def.damage * (1 - (1 - def.minDamageScale) / 2);
+    const far = Math.round(gunDamage(def, def.falloffEnd, 'torso') * 10) / 10;
+    const beyond = Math.round(gunDamage(def, def.range + 40, 'torso') * 10) / 10;
+    const floor = Math.round(def.damage * def.minDamageScale * 10) / 10;
+    check(
+      `${def.name} falls off to its listed ${def.minDamageScale * 100}% floor`,
+      full === def.damage &&
+        Math.abs(mid - midWanted) < 0.06 &&
+        far === floor &&
+        beyond === floor,
+      `5 m ${full} · mid ${mid.toFixed(2)} · ${def.falloffEnd} m ${far} · past range ${beyond}`,
+    );
+  }
+
+  // Range is a trace limit, not a damage curve: on an empty field the short guns
+  // stop at their listed metres and the long barrel keeps going.
+  const reach = (gunId: string, metres: number): boolean => {
+    const def = WEAPONS[gunId]!;
+    if (def.slotKind !== 'gun') return false;
+    const match = new Match(createSandboxArena(), 7);
+    const shooter = match.addPlayer({ id: 'shooter', name: 'SHOOTER', team: 0 });
+    const target = match.addPlayer({ id: 'target', name: 'TARGET', team: 1 });
+    shooter.pos = { x: 0, y: 0, z: 0 };
+    target.pos = { x: 0, y: 0, z: -metres };
+    const openField: Arena = { ...arena, solids: [] };
+    const aim = aimAnglesAt(shooter, { x: 0, y: 1.05, z: -metres }, openField);
+    const pose = cameraPose({ ...shooter, yaw: aim.yaw, pitch: aim.pitch }, openField);
+    const trace = traceShot(pose.origin, pose.dir, def.range, openField, [target], 'shooter');
+    return trace.targetId === 'target';
+  };
+  const short = ['smg', 'minigun'].filter((id) => !reach(id, 60));
+  check(
+    'each gun reaches its listed range and no further',
+    reach('smg', 40) && reach('dmr', 40) && reach('minigun', 40) && short.length === 2 && reach('dmr', 60),
+    `at 40 m all three hit; at 60 m only the LONGSHOT does (missed: ${short.join(', ')})`,
+  );
+
+  // The long barrel's reward: one headshot is a kill.
+  {
+    const match = new Match(createSandboxArena(), 41);
+    const def = WEAPONS['dmr']!;
+    const shooter = match.addPlayer({
+      id: 'shooter',
+      name: 'SHOOTER',
+      team: 0,
+      loadout: ['dmr', 'rifle', 'blade', 'medkit'],
+    });
+    const target = match.addPlayer({ id: 'target', name: 'TARGET', team: 1 });
+    // Same clear lane, 6 m apart: one shot, straight at the head.
+    shooter.pos = { x: 21.5, y: 0, z: 14 };
+    shooter.vel = { x: 0, y: 0, z: 0 };
+    shooter.yaw = 0;
+    target.pos = { x: 21.5, y: 0, z: 8 };
+    target.vel = { x: 0, y: 0, z: 0 };
+    target.yaw = Math.PI;
+    match.drainEvents();
+
+    let headDamage = 0;
+    let killed = false;
+    for (let i = 0; i < 5 && match.phase === 'live'; i++) {
+      const aim = aimAnglesAt(
+        shooter,
+        { x: target.pos.x, y: target.pos.y + 1.62, z: target.pos.z },
+        match.arena,
+      );
+      match.setInput('shooter', input({ yaw: aim.yaw, pitch: aim.pitch, fire: true }));
+      match.setInput('target', input({ yaw: Math.PI }));
+      match.tick(DT);
+      for (const event of match.drainEvents()) {
+        if (event.type === 'hit' && event.playerId === 'shooter' && event.zone === 'head') {
+          headDamage = event.damage;
+          if (event.killed) killed = true;
+        }
+      }
+    }
+
+    const wanted =
+      def.slotKind === 'gun' ? Math.round(gunDamage(def, 6, 'head') * 10) / 10 : 0;
+    check(
+      'the LONGSHOT kills with one headshot',
+      killed && headDamage === wanted && wanted > 100,
+      `${headDamage} head damage (listed ${wanted}), killed: ${killed}`,
+    );
+  }
 }
 
 // --- Scenario J: destructible world and the bazooka ---
