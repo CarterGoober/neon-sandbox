@@ -1,10 +1,13 @@
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
 // The build id: the commit when there is one, so a deployed page can name its
 // own release, and a clock otherwise (a tarball with no git still gets one).
-// The server reads the same id from src/shared/build.ts, so the bundle and
-// /health report the same release.
+// Vite inlines it into the bundle, and the build also leaves it in
+// dist/build-id.txt, which the server reads: the page and /health then name the
+// same release even though the server runs from the TypeScript sources.
 const buildId = (
   process.env.BUILD_ID ??
   (() => {
@@ -48,6 +51,15 @@ export default defineConfig({
       '/ws': { target: gameServer, ws: true, changeOrigin: true },
     },
   },
+  plugins: [
+    {
+      name: 'build-id-file',
+      apply: 'build',
+      closeBundle() {
+        writeFileSync(resolve(process.cwd(), 'dist', 'build-id.txt'), `${buildId}\n`, 'utf8');
+      },
+    },
+  ],
   build: {
     target: 'es2022',
     sourcemap: false,

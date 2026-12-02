@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
@@ -47,6 +48,21 @@ interface Session extends RoomPeer {
 
 /** Players one room holds for each format. */
 const FORMAT_SIZE: Record<MatchFormat, number> = { '1v1': 2, '2v2': 4 };
+
+/**
+ * The release the built client was stamped with. The build leaves its id in
+ * dist/build-id.txt (vite.config.ts) because this process runs the TypeScript
+ * sources, which never saw the bundler's constant: without the file a server
+ * from source would report `dev` while the page it serves says otherwise.
+ */
+function builtRelease(): string {
+  try {
+    return readFileSync(new URL('../dist/build-id.txt', import.meta.url), 'utf8').trim() || BUILD_ID;
+  } catch {
+    return BUILD_ID;
+  }
+}
+const RELEASE = builtRelease();
 
 /** What a load balancer or uptime probe needs to decide the process is healthy. */
 export interface ServerHealth {
@@ -222,7 +238,7 @@ export function startServer(
     status: closing ? 'shutting_down' : 'ok',
     uptimeSec: Math.round(process.uptime()),
     protocol: PROTOCOL_VERSION,
-    build: BUILD_ID,
+    build: RELEASE,
     connections: wss.clients.size,
     sessions: byPlayer.size,
     rooms: rooms.size,
@@ -704,7 +720,7 @@ export function startServer(
     http.listen(port, '0.0.0.0', () => {
       const address = http.address() as AddressInfo;
       console.log(
-        `Neon Sandbox server on :${address.port} (ws /ws, protocol v${PROTOCOL_VERSION})`,
+        `Neon Sandbox server on :${address.port} (ws /ws, protocol v${PROTOCOL_VERSION}, build ${RELEASE})`,
       );
       resolvePort({
         port: address.port,

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { WebSocket } from 'ws';
@@ -20,10 +20,14 @@ import type { Snapshot } from '../src/shared/types';
  * instead: the page, the exact bundle it names, and a socket on the same origin.
  * A deploy that serves 404 or an old bundle fails here.
  */
-const results: Array<[string, boolean, string]> = [];
-const check = (name: string, ok: boolean, detail: string): void => {
+// `null` records a check this platform cannot make, so it prints SKIP instead
+// of claiming a pass or failing the suite for something Windows does not have.
+const results: Array<[string, boolean | null, string]> = [];
+const check = (name: string, ok: boolean | null, detail: string): void => {
   results.push([name, ok, detail]);
 };
+/** Windows terminates on SIGTERM instead of delivering it, so no handler runs. */
+const GRACEFUL_STOP = process.platform !== 'win32';
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 async function until(fn: () => boolean, ms = 15_000): Promise<boolean> {
@@ -48,17 +52,26 @@ function freePort(): Promise<number> {
 }
 
 let failed = 0;
+let skipped = 0;
 function report(title: string): void {
   const rule = '-'.repeat(Math.max(41, title.length));
   console.log(`\n${title}\n`);
   console.log(rule);
   for (const [name, ok, detail] of results) {
+    if (ok === null) {
+      skipped++;
+      console.log(`SKIP  ${name}  [${detail}]`);
+      continue;
+    }
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  [${detail}]`);
     if (!ok) failed++;
   }
   console.log(rule);
+  const passed = results.length - failed - skipped;
   console.log(
-    failed === 0 ? `All ${results.length} checks passed.` : `${failed} of ${results.length} checks failed.`,
+    failed === 0
+      ? `All ${passed} checks passed${skipped > 0 ? `, ${skipped} skipped on this platform` : ''}.`
+      : `${failed} of ${results.length} checks failed.`,
   );
   if (failed > 0) process.exitCode = 1;
 }
@@ -119,10 +132,24 @@ function connectTo(url: string): Promise<Client> {
   });
 }
 
+/**
+ * This checkout's release: the id the last build stamped into the bundle. Read
+ * from dist/build-id.txt because this script runs from the TypeScript sources,
+ * where the bundler's constant does not exist and BUILD_ID is just `dev`.
+ */
+function checkoutBuild(): string {
+  try {
+    return readFileSync(resolve(process.cwd(), 'dist', 'build-id.txt'), 'utf8').trim() || BUILD_ID;
+  } catch {
+    return BUILD_ID;
+  }
+}
+
 if (process.argv[2]) {
   const site = process.argv[2].replace(/\/+$/, '');
-  let liveBuild = BUILD_ID;
-  let serverBuild = 'none (static host)';
+  const expected = checkoutBuild();
+  let liveBuild = expected;
+  let serverBuild: string | null = null;
   const health = await fetch(`${site}/health`).catch(() => null);
   if (health?.status === 200) {
     const body = (await health.json().catch(() => null)) as { build?: unknown } | null;
@@ -132,9 +159,11 @@ if (process.argv[2]) {
     }
   }
   check(
-    'the live server reports the build its page must carry',
-    serverBuild !== 'none (static host)' ? liveBuild === BUILD_ID : true,
-    `/health build ${serverBuild}, this checkout ${BUILD_ID}`,
+    'the live server runs this checkout build',
+    serverBuild === null ? null : serverBuild === expected,
+    serverBuild === null
+      ? 'skipped: the host answers no /health build (static site)'
+      : `/health build ${serverBuild}, checkout ${expected}`,
   );
 
   const page = await fetch(`${site}/`);
@@ -402,8 +431,10 @@ if (listening) {
   const code = await Promise.race([exited, wait(8000).then(() => null)]);
   check(
     'SIGTERM sends a going-away close before exiting',
-    closed && alpha.closeCode === 1001 && code === 0,
-    `close ${alpha.closeCode ?? 'none'}, exit ${String(code)}`,
+    GRACEFUL_STOP ? closed && alpha.closeCode === 1001 && code === 0 : null,
+    GRACEFUL_STOP
+      ? `close ${alpha.closeCode ?? 'none'}, exit ${String(code)}`
+      : 'skipped: Windows cannot deliver SIGTERM (checked on Linux hosts)',
   );
 
   for (const client of [alpha, bravo, busy, busy2]) client.ws.close();

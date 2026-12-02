@@ -27,11 +27,16 @@ import { Room } from '../server/room';
  * Two genuine ws clients, no browser.
  */
 const arena = createSandboxArena();
-const results: Array<[string, boolean, string]> = [];
+// `null` records a check this platform cannot make, so it prints SKIP instead
+// of claiming a pass or failing the suite for something Windows does not have.
+const results: Array<[string, boolean | null, string]> = [];
 
-function check(name: string, ok: boolean, detail: string): void {
+function check(name: string, ok: boolean | null, detail: string): void {
   results.push([name, ok, detail]);
 }
+
+/** Windows terminates on SIGTERM instead of delivering it, so no handler runs. */
+const GRACEFUL_STOP = process.platform !== 'win32';
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -1312,13 +1317,21 @@ await withEnv({ HEARTBEAT_MS: '150', SHUTDOWN_GRACE_MS: '200' }, async () => {
   );
   check(
     'SIGTERM sends a going-away close to clients',
-    closed && client?.closed?.code === 1001,
-    client?.closed ? `close ${client.closed.code} ${client.closed.reason}` : 'client left hanging',
+    GRACEFUL_STOP ? closed && client?.closed?.code === 1001 : null,
+    GRACEFUL_STOP
+      ? client?.closed
+        ? `close ${client.closed.code} ${client.closed.reason}`
+        : 'client left hanging'
+      : 'skipped: Windows cannot deliver SIGTERM (checked on Linux hosts)',
   );
   check(
     'SIGTERM exits cleanly',
-    stop !== null && stop.code === 0,
-    stop === null ? 'no exit within 8s' : `exit ${String(stop.code)} (${String(stop.signal)})`,
+    GRACEFUL_STOP ? stop !== null && stop.code === 0 : null,
+    GRACEFUL_STOP
+      ? stop === null
+        ? 'no exit within 8s'
+        : `exit ${String(stop.code)} (${String(stop.signal)})`
+      : 'skipped: Windows cannot deliver SIGTERM (checked on Linux hosts)',
   );
 }
 
@@ -1359,12 +1372,23 @@ await withEnv({ HEARTBEAT_MS: '150', SHUTDOWN_GRACE_MS: '200' }, async () => {
 }
 
 let failed = 0;
+let skipped = 0;
 console.log('Neon Sandbox - network checks (real WebSocket server, headless clients)\n');
 console.log('-------------------------------------------------------------------------');
 for (const [name, ok, detail] of results) {
+  if (ok === null) {
+    skipped++;
+    console.log(`SKIP  ${name}  [${detail}]`);
+    continue;
+  }
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  [${detail}]`);
   if (!ok) failed++;
 }
 console.log('-------------------------------------------------------------------------');
-console.log(failed === 0 ? `All ${results.length} checks passed.` : `${failed} of ${results.length} checks failed.`);
+const passed = results.length - failed - skipped;
+console.log(
+  failed === 0
+    ? `All ${passed} checks passed${skipped > 0 ? `, ${skipped} skipped on this platform` : ''}.`
+    : `${failed} of ${results.length} checks failed.`,
+);
 if (failed > 0) process.exitCode = 1;
