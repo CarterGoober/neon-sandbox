@@ -553,6 +553,82 @@ body.dead-cam #slide-meter {
   }
 }
 
+/*
+ * Break loadout: the guns you carry, and the keys that swap them. Its own
+ * `lo-` names keep the inventory's `.slot` tile styles off the strip.
+ */
+#hud #loadout {
+  position: absolute;
+  top: 64px;
+  left: 0;
+  right: 0;
+  width: max-content;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 16px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 16px;
+  background: rgba(14, 12, 16, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 3px;
+  backdrop-filter: blur(6px);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  white-space: nowrap;
+}
+
+#hud #loadout.hidden {
+  display: none;
+}
+
+#hud #loadout .lo-cap {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+#hud #loadout .lo-slot {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  height: auto;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+#hud #loadout .lo-key {
+  min-width: 15px;
+  padding: 1px 0;
+  text-align: center;
+  color: #fff;
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 2px;
+}
+
+#hud #loadout .lo-name {
+  font-style: normal;
+}
+
+#hud #loadout .lo-swap {
+  font-style: normal;
+  color: var(--cyan);
+}
+
+#hud #loadout .lo-slot.picked {
+  color: #fff;
+}
+
+#hud #loadout .lo-slot.picked .lo-key {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
 /* Round transitions: a short, loud banner between rounds. */
 #round-banner {
   position: absolute;

@@ -7,7 +7,7 @@ import { Effects } from './render/effects';
 import { Crater, Debris, RocketView, syncDamage } from './render/damage';
 import { BLAST_CELL_CAP } from '../shared/match';
 import { stationAt } from '../shared/stations';
-import { PLAYER_LOADOUT } from '../shared/weapons';
+import { PLAYER_LOADOUT, WEAPONS } from '../shared/weapons';
 import { CHIP_CELLS } from '../shared/destruction';
 import { Hud } from './ui/hud';
 import { InputController } from './input';
@@ -314,6 +314,51 @@ window.addEventListener('keydown', (event) => {
 window.addEventListener('keydown', (event) => {
   if (event.code !== 'KeyE' || event.repeat || !input.isLocked) return;
   queueAtStation();
+});
+
+/* ------------------------------------------------------- break loadout */
+
+/** The next gun one slot can hold, or null when that slot has nothing to swap. */
+function swapGun(loadout: string[], slot: number): string[] | null {
+  const current = loadout[slot];
+  const def = current ? WEAPONS[current] : undefined;
+  if (!def || def.slotKind !== 'gun') return null;
+  const options = Object.values(WEAPONS).filter(
+    (gun) =>
+      gun.slotKind === 'gun' &&
+      // One tube a match, so it cannot become the second one in the loadout.
+      (gun.matchAmmo === undefined || gun.id === current || !loadout.includes(gun.id)),
+  );
+  const index = options.findIndex((gun) => gun.id === current);
+  const next = options[(index + 1) % options.length];
+  if (!next || next.id === current) return null;
+  const swapped = [...loadout];
+  swapped[slot] = next.id;
+  return swapped;
+}
+
+const SLOT_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 };
+/** The pick in progress, so quick presses chain instead of re-reading a stale snapshot. */
+let loadoutDraft: string[] | null = null;
+let loadoutSlot = -1;
+
+// Slot keys swap the gun in that slot between rounds; a live round does not.
+window.addEventListener('keydown', (event) => {
+  const slot = SLOT_KEYS[event.code];
+  if (slot === undefined || event.repeat) return;
+  const active = transport;
+  if (!active) return;
+  const phase = active.latest().phase;
+  if (phase !== 'countdown' && phase !== 'intermission') return;
+  const me = active.getPlayer(active.localId);
+  if (!me) return;
+  const next = swapGun(loadoutDraft ?? me.loadout, slot);
+  if (!next) return;
+  loadoutDraft = next;
+  loadoutSlot = slot;
+  active.setLoadout(next);
+  audio.ui();
+  event.preventDefault();
 });
 
 /* ------------------------------------------------------------ spawn-in hub */
@@ -1106,8 +1151,18 @@ function frame(nowMs: number): void {
       countdownBeat = 0;
       if (latest.phase === 'live') audio.countdownGo();
     }
+
+    // Between rounds the loadout is open: the strip names every slot and the
+    // slot key swaps that gun.
+    const swapping = latest.phase === 'intermission' || latest.phase === 'countdown';
+    if (!swapping) {
+      loadoutDraft = null;
+      loadoutSlot = -1;
+    }
+    hud.setLoadout(swapping ? (loadoutDraft ?? local?.loadout ?? null) : null, loadoutSlot);
   } else {
     hud.setCountdown(null);
+    hud.setLoadout(null, -1);
     countdownBeat = 0;
   }
 

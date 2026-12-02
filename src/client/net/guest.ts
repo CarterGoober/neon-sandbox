@@ -143,6 +143,10 @@ export class GuestTransport implements Transport {
     if (length(this.correction) < 0.002) this.correction = v3();
   }
 
+  setLoadout(loadout: string[]): void {
+    this.link.send({ t: 'loadout', loadout });
+  }
+
   releaseInput(): void {
     if (!this.predicted) return;
     this.accumulator = 0;

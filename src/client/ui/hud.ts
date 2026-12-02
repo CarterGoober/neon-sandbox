@@ -38,6 +38,8 @@ export class Hud {
   private countdownEl = must('countdown');
   private countdownNumber: HTMLElement | null = null;
   private countdownValue = 0;
+  private loadoutEl = must('loadout');
+  private loadoutKey = '';
   private hitmarkerEl = must('hitmarker');
   private crosshair = must('crosshair');
   private slideFill = must('slide-fill');
@@ -172,6 +174,52 @@ export class Hud {
     else this.countdownEl.appendChild(num);
     this.countdownNumber = num;
     this.countdownEl.classList.remove('hidden');
+  }
+
+  /**
+   * The between-rounds swap strip: each slot with its key, and a marker on the
+   * slots that have another gun to swap to. `highlight` is the slot last changed.
+   */
+  setLoadout(weapons: string[] | null, highlight: number): void {
+    if (!weapons) {
+      if (this.loadoutKey === '') return;
+      this.loadoutKey = '';
+      this.loadoutEl.classList.add('hidden');
+      this.loadoutEl.replaceChildren();
+      return;
+    }
+    const key = `${weapons.join('|')}#${highlight}`;
+    if (key === this.loadoutKey) return;
+    this.loadoutKey = key;
+    this.loadoutEl.classList.remove('hidden');
+    this.loadoutEl.replaceChildren();
+
+    const caption = document.createElement('span');
+    caption.className = 'lo-cap';
+    caption.textContent = 'LOADOUT';
+    this.loadoutEl.appendChild(caption);
+
+    weapons.forEach((id, index) => {
+      const def = WEAPONS[id];
+      const entry = document.createElement('span');
+      entry.className = 'lo-slot';
+      if (index === highlight) entry.classList.add('picked');
+
+      const badge = document.createElement('b');
+      badge.className = 'lo-key';
+      badge.textContent = String(index + 1);
+      const name = document.createElement('em');
+      name.className = 'lo-name';
+      name.textContent = def ? def.name : 'EMPTY';
+      entry.append(badge, name);
+      if (def && def.slotKind === 'gun') {
+        const swap = document.createElement('i');
+        swap.className = 'lo-swap';
+        swap.textContent = '↻';
+        entry.appendChild(swap);
+      }
+      this.loadoutEl.appendChild(entry);
+    });
   }
 
   setRespawn(status: string | null): void {

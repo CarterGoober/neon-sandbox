@@ -21,5 +21,7 @@ export interface Transport {
   advance(dt: number, sample: () => InputFrame): void;
   /** Pointer lock was lost: stop whatever the last input was telling the sim. */
   releaseInput(): void;
+  /** Ask for a weapon change; only a break between rounds accepts one. */
+  setLoadout(loadout: string[]): void;
   dispose(): void;
 }

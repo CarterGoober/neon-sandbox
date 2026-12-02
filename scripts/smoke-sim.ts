@@ -942,6 +942,55 @@ function input(partial: Partial<InputFrame>): InputFrame {
   );
 }
 
+// --- Scenario I2: weapons change between rounds, not during one ---
+{
+  const arena = createSandboxArena();
+  const match = new Match(arena, 71);
+  const you = match.addPlayer({ id: 'you', name: 'YOU', team: 0 });
+  match.addPlayer({ id: 'foe', name: 'FOE', team: 1 });
+  match.drainEvents();
+
+  check(
+    'a live round refuses a weapon swap',
+    !match.setLoadout('you', ['shotgun', 'bazooka', 'blade', 'medkit']) && you.loadout[0] === 'rifle',
+    `phase ${match.phase}, slot 1 still ${you.loadout[0]}`,
+  );
+
+  match.beginCountdown();
+  check(
+    'the count-in accepts a weapon swap and brings its ammo',
+    match.setLoadout('you', ['shotgun', 'bazooka', 'blade', 'medkit']) &&
+      you.loadout[0] === 'shotgun' &&
+      you.ammo[0] === 6,
+    `slot 1 now ${you.loadout[0]} with ${you.ammo[0]} shells`,
+  );
+
+  check(
+    'a swap cannot change what a slot is for',
+    !match.setLoadout('you', ['shotgun', 'medkit', 'blade', 'medkit']) &&
+      you.loadout[1] === 'bazooka',
+    `slot 2 still ${you.loadout[1]}`,
+  );
+
+  check(
+    'the tube cannot sit in both gun slots',
+    !match.setLoadout('you', ['bazooka', 'bazooka', 'blade', 'medkit']) &&
+      you.loadout[0] === 'shotgun',
+    `guns ${you.loadout.slice(0, 2).join(' + ')}`,
+  );
+
+  // The tube is per match: stowing it keeps whatever rockets are left.
+  you.ammo[1] = 1;
+  const stowed =
+    match.setLoadout('you', ['shotgun', 'rifle', 'blade', 'medkit']) &&
+    match.setLoadout('you', ['shotgun', 'bazooka', 'blade', 'medkit']);
+  check(
+    'a stowed tube keeps its rockets',
+    stowed && you.ammo[1] === 1,
+    `${you.ammo[1]} rockets after the round trip`,
+  );
+}
+
 // --- Scenario J: destructible world and the bazooka ---
 {
   const arena = createSandboxArena();

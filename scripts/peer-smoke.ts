@@ -59,6 +59,16 @@ check(
   `phase ${host.latest().phase}`,
 );
 
+// The guest picks its own guns; the host owns the match, so the swap has to land
+// there before the count-in ends.
+guest.setLoadout(['rifle', 'rifle', 'blade', 'medkit']);
+await flush();
+check(
+  'a guest loadout swap lands on the host authority',
+  host.getPlayer('guest')?.loadout[1] === 'rifle',
+  `guest slot 2 ${host.getPlayer('guest')?.loadout[1] ?? '?'}`,
+);
+
 // Run the count-in out before driving bodies: the round is frozen until it ends.
 for (let i = 0; i < Math.ceil((COUNTDOWN_SECONDS + 0.2) / DT); i++) {
   host.advance(DT, () => input({}));

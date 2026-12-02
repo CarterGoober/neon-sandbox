@@ -5,7 +5,7 @@ import type { InputFrame, SimEvent, Snapshot } from './types';
  * simulation itself lives in src/shared and is imported by both sides, so this
  * file only carries what crosses the socket: intent in, state and events out.
  */
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 
 /** Simulation is fixed at 30 Hz; renders run as fast as the display allows. */
 export const TICK_HZ = 30;
@@ -53,7 +53,9 @@ export type ClientMessage =
   | { t: 'queue'; name?: string; format?: MatchFormat }
   | { t: 'leave' }
   | { t: 'ready'; ready: boolean }
-  | { t: 'input'; frame: InputFrame };
+  | { t: 'input'; frame: InputFrame }
+  /** Swap weapons between rounds; the server refuses it once a round is live. */
+  | { t: 'loadout'; loadout: string[] };
 
 export type ServerMessage =
   | {
@@ -108,6 +110,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'leave':
     case 'ready':
     case 'input':
+    case 'loadout':
       return value as ClientMessage;
     default:
       return null;

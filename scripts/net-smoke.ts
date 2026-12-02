@@ -345,11 +345,36 @@ try {
     counted && alpha.snapshot?.phase === 'countdown',
     `phase ${alpha.snapshot?.phase ?? 'none'}`,
   );
+  // A loadout swap is a break-time message: bravo trades the tube for a rifle
+  // and alpha sees the pick in the snapshots the server sends on. 1v1, so the
+  // body alpha is not driving is bravo.
+  const other = () => alpha.snapshot?.players.find((p) => p.id !== alpha.playerId);
+  const bravoLoadout = other()?.loadout;
+  if (bravoLoadout && bravoLoadout.length === 4) {
+    const swapped = [...bravoLoadout];
+    swapped[1] = 'rifle';
+    send(bravo, { t: 'loadout', loadout: swapped });
+  }
+  const swapSeen = await until(() => other()?.loadout[1] === 'rifle', 3000);
+  check(
+    'a break-time loadout swap reaches the server and the other client',
+    swapSeen && other()?.loadout[1] === 'rifle',
+    `alpha sees bravo carrying ${other()?.loadout[1] ?? '?'} in slot 2`,
+  );
+
   const handedOver = await until(() => alpha.snapshot?.phase === 'live', 12_000);
   check(
     'the count-in hands the duel to a live round',
     handedOver && alpha.snapshot?.phase === 'live',
     `phase ${alpha.snapshot?.phase ?? 'none'}`,
+  );
+
+  send(bravo, { t: 'loadout', loadout: ['shotgun', 'rifle', 'blade', 'medkit'] });
+  await wait(300);
+  check(
+    'a live round refuses the swap',
+    other()?.loadout[0] === 'rifle',
+    `slot 1 still ${other()?.loadout[0] ?? '?'} once the round is live`,
   );
 
   // --- Authoritative movement ---

@@ -65,6 +65,10 @@ export class LocalTransport implements Transport {
     // Practice is paused with the pointer lock, so there is nothing to neutralise.
   }
 
+  setLoadout(loadout: string[]): void {
+    this.match.setLoadout(this.localId, loadout);
+  }
+
   dispose(): void {
     // Nothing to release: the match belongs to this tab.
   }

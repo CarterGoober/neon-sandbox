@@ -88,6 +88,11 @@ export class Match {
   private projectileId = 0;
 
   private readonly intermissionSeconds: number;
+  /**
+   * Rockets left in a match-limited weapon, keyed `playerId:weaponId`. Kept
+   * while the weapon is stowed so swapping it out and back cannot refill it.
+   */
+  private tube = new Map<string, number>();
 
   /**
    * Turn the match into the shared lobby world: players move and pose, nothing
@@ -175,6 +180,58 @@ export class Match {
     this.inputs.delete(id);
     this.inputAt.delete(id);
     this.bots.delete(id);
+    for (const key of this.tube.keys()) if (key.startsWith(`${id}:`)) this.tube.delete(key);
+  }
+
+  /**
+   * Swap weapons between rounds. A round is prepared on the pads, so the pick
+   * has to land before the count-in runs out: a live round is not a shop.
+   *
+   * Slots keep their kind, a fresh weapon brings its own starting ammo, and a
+   * match-limited weapon keeps the rounds it has left even while it is stowed -
+   * so the tube can move between slots but never gains rockets.
+   */
+  setLoadout(id: string, loadout: string[]): boolean {
+    if (this.phase !== 'intermission' && this.phase !== 'countdown') return false;
+    const p = this.getPlayer(id);
+    if (!p || !Array.isArray(loadout) || loadout.length !== p.loadout.length) return false;
+
+    const next: string[] = [];
+    for (let i = 0; i < p.loadout.length; i++) {
+      const current = WEAPONS[p.loadout[i]];
+      const wanted = WEAPONS[loadout[i] ?? ''];
+      if (!current || !wanted || wanted.slotKind !== current.slotKind) return false;
+      next.push(wanted.id);
+    }
+    // One tube a match: two slots holding it would double a two-shot weapon.
+    const limited = next.filter((weaponId) => {
+      const def = WEAPONS[weaponId];
+      return def?.slotKind === 'gun' && def.matchAmmo !== undefined;
+    });
+    if (new Set(limited).size !== limited.length) return false;
+
+    for (let i = 0; i < next.length; i++) {
+      const outgoing = p.loadout[i];
+      const incoming = next[i]!;
+      if (incoming === outgoing) continue;
+      const out = WEAPONS[outgoing];
+      if (out?.slotKind === 'gun' && out.matchAmmo !== undefined) {
+        this.tube.set(`${p.id}:${out.id}`, p.ammo[i] ?? 0);
+      }
+
+      const def = WEAPONS[incoming]!;
+      const init = initialAmmo(def);
+      const stowed =
+        def.slotKind === 'gun' && def.matchAmmo !== undefined
+          ? this.tube.get(`${p.id}:${def.id}`)
+          : undefined;
+      p.ammo[i] = stowed ?? init.ammo;
+      p.reserve[i] = def.slotKind === 'gun' && def.matchAmmo !== undefined ? 0 : init.reserve;
+      p.nextFireAt[i] = 0;
+      p.loadout[i] = incoming;
+      if (p.activeSlot === i) p.reloadEndsAt = 0;
+    }
+    return true;
   }
 
   getPlayer(id: string): PlayerState | undefined {

@@ -181,6 +181,10 @@ export class SocketTransport implements Transport {
     if (length(this.correction) < 0.002) this.correction = v3();
   }
 
+  setLoadout(loadout: string[]): void {
+    this.send({ t: 'loadout', loadout });
+  }
+
   /**
    * Pointer lock was lost (Esc, alt-tab). The server keeps the last input it
    * received, so without this the player would keep walking and firing. One

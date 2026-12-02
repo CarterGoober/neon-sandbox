@@ -580,6 +580,10 @@ export function startServer(
           else warmup.acceptInput(session.playerId, frame);
           break;
         }
+        case 'loadout':
+          // The match validates the pick and the phase; the lobby has no loadout.
+          if (session.room) session.room.match.setLoadout(session.playerId, message.loadout);
+          break;
         default:
           break;
       }

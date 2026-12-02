@@ -69,6 +69,10 @@ export class HostTransport implements Transport {
         this.lastGuestSeq = Math.max(this.lastGuestSeq, this.guestInput.seq);
         return;
       }
+      if (message.t === 'loadout' && Array.isArray(message.loadout)) {
+        this.match.setLoadout('guest', message.loadout);
+        return;
+      }
       if (message.t === 'bye') this.end('disconnect');
     };
     this.link.onClose = () => this.end('disconnect');
@@ -146,6 +150,10 @@ export class HostTransport implements Transport {
 
   releaseInput(): void {
     // Pausing only stops this tab's loop; the match itself keeps its clock.
+  }
+
+  setLoadout(loadout: string[]): void {
+    this.match.setLoadout(this.localId, loadout);
   }
 
   dispose(): void {
