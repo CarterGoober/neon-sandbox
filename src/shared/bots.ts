@@ -177,6 +177,8 @@ export class BotBrain {
   private readonly reaction: number;
   private readonly aimJitter: number;
   private readonly aggression: number;
+  /** Which way round this bot takes an obstacle, kept for its whole life. */
+  private readonly detourSide: number;
 
   constructor(
     private rng: () => number,
@@ -189,6 +191,7 @@ export class BotBrain {
     this.reaction = reactionMin + rng() * (reactionMax - reactionMin);
     this.aimJitter = errorMin + rng() * (errorMax - errorMin);
     this.aggression = aggressionMin + rng() * (aggressionMax - aggressionMin);
+    this.detourSide = rng() > 0.5 ? 1 : -1;
   }
 
   think(
@@ -356,8 +359,11 @@ export class BotBrain {
       this.nextMoveCheckAt = now + 0.45;
       const moved = Math.hypot(self.pos.x - this.lastPos.x, self.pos.z - this.lastPos.z);
       if (moved < 0.12 && now >= this.detourUntil) {
-        this.detourUntil = now + 0.7;
-        this.detourAngle = (this.rng() > 0.5 ? 1 : -1) * (Math.PI / 2 + this.rng() * 0.6);
+        // Same way round every time. A fresh random sign each detour walked the
+        // bot one way along a wide wall and then back the other, so it paced in
+        // front of cover instead of getting past it.
+        this.detourUntil = now + 1.1;
+        this.detourAngle = this.detourSide * (Math.PI / 2 + this.rng() * 0.35);
       }
       this.lastPos = { x: self.pos.x, z: self.pos.z };
     }
@@ -370,6 +376,15 @@ export class BotBrain {
         const rz = moveX * sin + moveZ * cos;
         moveX = rx;
         moveZ = rz;
+      }
+      // A wide wall has no heading that gets past it, only a lane along it. If
+      // the way the bot wants to go runs into one, follow the face sideways,
+      // always the same way round, until the goal direction opens up again.
+      const wall = this.wallAhead(self, arena, moveX, moveZ, 2.2);
+      if (wall) {
+        const len = Math.hypot(wall.x, wall.z) || 1;
+        moveX = (-wall.z / len) * this.detourSide;
+        moveZ = (wall.x / len) * this.detourSide;
       }
       const heading = this.avoid(self, arena, moveX, moveZ);
       moveX = heading.x;
@@ -636,9 +651,21 @@ export class BotBrain {
   }
 
   private clearAhead(self: PlayerState, arena: Arena, dx: number, dz: number, reach: number): boolean {
+    return this.wallAhead(self, arena, dx, dz, reach) === null;
+  }
+
+  /** The face in the way of this heading, as a vector from the eye to it. */
+  private wallAhead(
+    self: PlayerState,
+    arena: Arena,
+    dx: number,
+    dz: number,
+    reach: number,
+  ): { x: number; z: number } | null {
     const eye = eyePosition(self);
     const trace = traceShot(eye, { x: dx, y: 0, z: dz }, reach, arena, [], self.id);
-    return trace.distance >= reach - 0.01;
+    if (trace.distance >= reach - 0.01) return null;
+    return { x: trace.point.x - eye.x, z: trace.point.z - eye.z };
   }
 
   private canSee(self: PlayerState, target: PlayerState, arena: Arena): boolean {

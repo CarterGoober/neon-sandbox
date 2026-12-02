@@ -471,22 +471,15 @@ try {
       const sight = traceShot(pose.origin, pose.dir, 60, arena, snapshot.players, client.playerId);
       const clear = sight.targetId === targetId;
       const route = routes.get(client.playerId) ?? [];
-      while (route.length > 0) {
-        const waypoint = route[0]!;
-        if (Math.hypot(self.pos.x - waypoint.x, self.pos.z - waypoint.z) < 1) route.shift();
-        else break;
+      while (route.length > 0 && Math.hypot(self.pos.x - route[0]!.x, self.pos.z - route[0]!.z) < 1) {
+        route.shift();
       }
       const goal = route[0] ?? null;
-      const toGoal = goal ? Math.hypot(self.pos.x - goal.x, self.pos.z - goal.z) : 0;
-      const strafe = Math.floor(Date.now() / 900) % 2 === 0 ? 0.35 : -0.35;
-      const walk = !clear && goal !== null;
-
       send(client, {
         t: 'input',
         frame: localFrame({
           seq: ++client.seq,
-          forward: walk && toGoal >= 0.8 ? 1 : 0,
-          right: walk && toGoal < 0.8 ? strafe : 0,
+          forward: clear || goal === null ? 0 : 1,
           sprint: true,
           yaw: clear ? aim.yaw : goal ? Math.atan2(-(goal.x - self.pos.x), -(goal.z - self.pos.z)) : self.yaw,
           pitch: clear ? aim.pitch : 0,

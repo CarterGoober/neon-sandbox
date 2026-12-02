@@ -88,7 +88,6 @@ export class Match {
   private projectileId = 0;
 
   private readonly intermissionSeconds: number;
-  private readonly countdownSeconds: number;
 
   /**
    * Turn the match into the shared lobby world: players move and pose, nothing
@@ -105,16 +104,10 @@ export class Match {
   private bots = new Map<string, BotBrain>();
   private rng: () => number;
 
-  constructor(
-    arena: Arena,
-    seed = 0x5eed,
-    intermissionSeconds = INTERMISSION_SECONDS,
-    countdownSeconds = COUNTDOWN_SECONDS,
-  ) {
+  constructor(arena: Arena, seed = 0x5eed, intermissionSeconds = INTERMISSION_SECONDS) {
     this.arena = arena;
     this.rng = mulberry32(seed);
     this.intermissionSeconds = Math.max(0, intermissionSeconds);
-    this.countdownSeconds = Math.max(0, countdownSeconds);
     // A new match starts on an intact map. Between rounds the damage stands.
     this.arena.destruction.clear();
   }
@@ -284,7 +277,7 @@ export class Match {
   beginCountdown(): void {
     if (this.phase === 'over') return;
     this.phase = 'countdown';
-    this.phaseEndsAt = this.now + this.countdownSeconds;
+    this.phaseEndsAt = this.now + COUNTDOWN_SECONDS;
     this.projectiles = [];
     for (const p of this.players) this.respawn(p);
     this.events.push({ type: 'roundStart', round: this.round });
@@ -348,7 +341,8 @@ export class Match {
   private pickSpawn(team: number, slot: number): { pos: Vec3; yaw: number } {
     const pad = this.arena.spawns.find((spawn) => spawn.team === team) ?? this.arena.spawns[0];
     if (!pad) return { pos: { x: 0, y: 0, z: 0 }, yaw: 0 };
-    const side = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2);
+    // A side is two at most, so the only other body just steps off the pad.
+    const side = slot === 1 ? 1 : 0;
     return {
       pos: {
         x: pad.pos.x + Math.cos(pad.yaw) * side,

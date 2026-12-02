@@ -8,6 +8,9 @@ export interface ArenaSpawn {
   team: number;
 }
 
+/** A place to stand that belongs to nobody: the lobby only needs pos and yaw. */
+export type ArenaPoint = Omit<ArenaSpawn, 'team'>;
+
 export type TrimKind = 'lip' | 'base' | 'accent';
 
 export interface ArenaTrim extends Aabb {
@@ -23,7 +26,7 @@ export interface Arena {
   /** Match spawns: one pad a side, facing the middle of the map. */
   spawns: ArenaSpawn[];
   /** Lobby pads, where the warmup world spreads arrivals out. Render-only. */
-  hubSpawns: ArenaSpawn[];
+  hubSpawns: ArenaPoint[];
   /** Render-only neon strips; they never collide. */
   trims: ArenaTrim[];
 }
@@ -127,15 +130,15 @@ export function createSandboxArena(): Arena {
   ];
 
   // The lobby is not a duel: it lays arrivals out around the ring instead.
-  const hubSpawns: ArenaSpawn[] = [
-    { pos: { x: 0, y: 0, z: 18.5 }, yaw: 0, team: 0 },
-    { pos: { x: 0, y: 0, z: -18.5 }, yaw: Math.PI, team: 0 },
-    { pos: { x: -18.5, y: 0, z: 1 }, yaw: -Math.PI / 2, team: 0 },
-    { pos: { x: 18.5, y: 0, z: -1 }, yaw: Math.PI / 2, team: 0 },
-    { pos: { x: -14.5, y: 0, z: 15.5 }, yaw: -Math.PI / 4, team: 0 },
-    { pos: { x: 14.5, y: 0, z: -15.5 }, yaw: (Math.PI * 3) / 4, team: 0 },
-    { pos: { x: 15.5, y: 0, z: 20.5 }, yaw: Math.PI / 4, team: 0 },
-    { pos: { x: -15.5, y: 0, z: -20.5 }, yaw: (-Math.PI * 3) / 4, team: 0 },
+  const hubSpawns: ArenaPoint[] = [
+    { pos: { x: 0, y: 0, z: 18.5 }, yaw: 0 },
+    { pos: { x: 0, y: 0, z: -18.5 }, yaw: Math.PI },
+    { pos: { x: -18.5, y: 0, z: 1 }, yaw: -Math.PI / 2 },
+    { pos: { x: 18.5, y: 0, z: -1 }, yaw: Math.PI / 2 },
+    { pos: { x: -14.5, y: 0, z: 15.5 }, yaw: -Math.PI / 4 },
+    { pos: { x: 14.5, y: 0, z: -15.5 }, yaw: (Math.PI * 3) / 4 },
+    { pos: { x: 15.5, y: 0, z: 20.5 }, yaw: Math.PI / 4 },
+    { pos: { x: -15.5, y: 0, z: -20.5 }, yaw: (-Math.PI * 3) / 4 },
   ];
 
   const destruction = new Destruction();

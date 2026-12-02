@@ -170,6 +170,29 @@ function input(partial: Partial<InputFrame>): InputFrame {
   check('bot damage reaches the player', playerHits > 0 && human.health < humanStartHealth, `${playerHits} hits, player health ${human.health.toFixed(1)}`);
 }
 
+// --- Scenario B2: the spawn screen does not wall the bot into its own room ---
+{
+  const arena = createSandboxArena();
+  const match = new Match(arena, 5);
+  match.addPlayer({ id: 'you', name: 'YOU', team: 0 });
+  const bot = match.addPlayer({ id: 'bot', name: 'BOT', team: 1, isBot: true, difficulty: 'medium' });
+  match.beginCountdown();
+  for (let i = 0; i < Math.ceil((COUNTDOWN_SECONDS + 0.2) * 30); i++) match.tick(DT);
+
+  // There is nothing to shoot at from behind the wall, so the bot has to walk
+  // out around the end of it instead of pacing in front of it.
+  let leftAt = -1;
+  for (let i = 0; i < 30 * 6 && leftAt < 0; i++) {
+    match.tick(DT);
+    if (Math.abs(bot.pos.z) < 12.5) leftAt = i / 30;
+  }
+  check(
+    'a bot walks out from behind its spawn screen',
+    leftAt >= 0 && leftAt < 4,
+    leftAt >= 0 ? `out of the spawn room after ${leftAt.toFixed(1)} s` : 'still inside after 6 s',
+  );
+}
+
 // --- Scenario C: a wall at your back is not a shooting gallery ---
 {
   const arena = createSandboxArena();
