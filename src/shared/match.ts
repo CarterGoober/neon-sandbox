@@ -19,6 +19,7 @@ import { POSES } from './poses';
 import { MOVE, stepMovement } from './movement';
 import { CHIP_CELLS, CHIP_RADIUS } from './destruction';
 import {
+  aimsDownSights,
   cameraPose,
   gunDamage,
   meleeHits,
@@ -293,8 +294,10 @@ export class Match {
       const move = stepMovement(p, input, this.arena, dt, this.now);
       if (move.jumped) this.events.push({ type: 'jump', playerId: p.id });
       if (move.slideStarted) this.events.push({ type: 'slide', playerId: p.id });
-      // Sights are up while aim is held. A slide is a dive, not a firing
-      // position, so the sights drop for it and come back as you stand.
+      // Sights are up while aim is held: that is the first-person raise, and
+      // it works for every slot, blade and patch kit included. A slide is a
+      // dive, not a firing position, so the sights drop for it and come back
+      // as you stand.
       p.scoped = input.aim === true && !p.sliding;
 
       if (!warmup) this.updateWeapon(p, input);
@@ -544,7 +547,9 @@ export class Match {
     }
 
     const pose = cameraPose(p, this.arena);
-    const spread = spreadDegFor(def.spreadDeg, p.scoped);
+    // The tighter cone is a sighted-in gun. A raised blade or kit never widens
+    // past its own spread anyway, but keep the rule in one place.
+    const spread = spreadDegFor(def.spreadDeg, p.scoped && aimsDownSights(def));
     const rays: ShotRay[] = [];
     for (let i = 0; i < def.pellets; i++) {
       const dir = spreadDirection(pose.dir, spread, this.rng);

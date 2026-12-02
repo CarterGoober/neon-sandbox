@@ -2,6 +2,7 @@ import { createSandboxArena } from '../src/shared/arena';
 import type { BotDifficulty } from '../src/shared/bots';
 import {
   aimAnglesAt,
+  aimsDownSights,
   cameraPose,
   eyePosition,
   gunDamage,
@@ -1583,6 +1584,38 @@ function input(partial: Partial<InputFrame>): InputFrame {
 
   tick(false);
   check('letting go drops the sights', !shooter.scoped, `scoped ${shooter.scoped}`);
+
+  // The blade and the kit come up to the eye too, but right mouse must not
+  // sight them in: no zoom, no tighter cone.
+  const blade = WEAPONS.blade;
+  const medkit = WEAPONS.medkit;
+  check(
+    'blade and medkit raise the sights without a lens',
+    !aimsDownSights(blade) && !aimsDownSights(medkit),
+    `blade ${aimsDownSights(blade)} medkit ${aimsDownSights(medkit)}`,
+  );
+  check('a gun still sights in', aimsDownSights(rifle), `rifle ${aimsDownSights(rifle)}`);
+
+  const held = shooter.loadout[shooter.activeSlot] ?? '';
+  shooter.loadout = ['blade', 'medkit', held, held];
+  for (const [slot, named] of [[0, 'blade'], [1, 'medkit']] as const) {
+    shooter.activeSlot = slot;
+    tick(true);
+    const here = eyePosition(shooter);
+    const pose = cameraPose(shooter, arena);
+    const gap = Math.hypot(pose.origin.x - here.x, pose.origin.y - here.y, pose.origin.z - here.z);
+    check(
+      `the raised ${named} is first person from the eye`,
+      shooter.scoped && gap < 1e-9,
+      `scoped ${shooter.scoped}, ${gap.toFixed(4)} m from the eye`,
+    );
+    const sighted = shooter.scoped && aimsDownSights(WEAPONS[named]);
+    check(
+      `the raised ${named} gets no tighter cone`,
+      !sighted,
+      `sighted in ${sighted}`,
+    );
+  }
 }
 
 let failed = 0;

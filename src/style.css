@@ -261,6 +261,23 @@ body.scoped #crosshair .ch {
   opacity: 0;
 }
 
+/* Blade or patch kit raised: first person, but no optics, so no lens, reticle
+   or magnification readout: just the dark corners of a body-cam frame.
+   The hitmarker stays visible, because a swing still has to read. */
+body.scoped:not(.lensed) #scope .lens {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(6, 10, 12, 0) 46vmin,
+    rgba(4, 7, 9, 0.42) 62vmin,
+    #010203 80vmin
+  );
+}
+
+body.scoped:not(.lensed) #scope .reticle,
+body.scoped:not(.lensed) #scope .zoom {
+  display: none;
+}
+
 #scope .lens {
   position: absolute;
   inset: 0;

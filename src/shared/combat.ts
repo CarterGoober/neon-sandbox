@@ -1,7 +1,7 @@
 import type { Arena } from './arena';
 import { VOX } from './destruction';
 import type { Destruction } from './destruction';
-import type { Aabb, GunDef, HitZone, MeleeDef, PlayerState, Vec3 } from './types';
+import type { Aabb, GunDef, HitZone, MeleeDef, PlayerState, Vec3, WeaponDef } from './types';
 import { clamp, cross, dot, normalize, rightFromYaw, sub, yawPitchTo } from './math';
 import { forwardFromYawPitch } from './math';
 
@@ -29,6 +29,15 @@ export const SCOPE = {
   /** Cone multiplier while aimed: roughly a third of the hip-fire spread. */
   spread: 0.35,
 } as const;
+
+/**
+ * Whether the raised sights actually zoom and steady the shot. Only guns have
+ * a lens and a cone to tighten: a cleaver or a patch kit still comes up to the
+ * eye, but right mouse buys it nothing but the first-person view.
+ */
+export function aimsDownSights(def: WeaponDef | undefined): boolean {
+  return def?.slotKind === 'gun';
+}
 
 /** Cone for the next shot, in degrees. */
 export function spreadDegFor(spreadDeg: number, scoped: boolean): number {

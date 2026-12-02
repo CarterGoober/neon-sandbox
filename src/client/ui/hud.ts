@@ -44,6 +44,7 @@ export class Hud {
   private crosshair = must('crosshair');
   private scopeZoom = must('scope-zoom');
   private scoped = false;
+  private lensed = false;
   private slideFill = must('slide-fill');
   private slideMeter = must('slide-meter');
   private vignette = must('vignette');
@@ -253,14 +254,21 @@ export class Hud {
 
   /**
    * Sights state for the lens overlay. `zoom` is the hip-fire FOV over the live
-   * one, so the readout names the lens that is actually on screen.
+   * one, so the readout names the lens that is actually on screen. `lens` is
+   * false when the sights are up on something with no optics (blade, kit): the
+   * first-person view still shows, without the zoomed reticle.
    */
-  setScope(on: boolean, zoom: number): void {
+  setScope(on: boolean, zoom: number, lens: boolean): void {
     if (on !== this.scoped) {
       this.scoped = on;
       document.body.classList.toggle('scoped', on);
     }
-    if (on) this.scopeZoom.textContent = `${zoom.toFixed(1)}×`;
+    const zoomed = on && lens;
+    if (zoomed !== this.lensed) {
+      this.lensed = zoomed;
+      document.body.classList.toggle('lensed', zoomed);
+    }
+    if (zoomed) this.scopeZoom.textContent = `${zoom.toFixed(1)}×`;
   }
 
   onShoot(): void {

@@ -9,7 +9,7 @@ import { Crater, Debris, GRAVEL, RocketView, syncDamage } from './render/damage'
 import { BLAST_CELL_CAP } from '../shared/match';
 import { stationAt } from '../shared/stations';
 import { armouryAt, armouryBoard } from '../shared/armoury';
-import { PLAYER_LOADOUT } from '../shared/weapons';
+import { PLAYER_LOADOUT, getWeapon } from '../shared/weapons';
 import { GUN_LADDER, nextGun, nextUnlock } from '../shared/unlocks';
 import { DEFAULT_POSE, POSES, poseById, poseUnlocked } from '../shared/poses';
 import { bankKills, bankWin, banksWin, readKills, readPose, readWins, writePose } from './profile';
@@ -25,7 +25,7 @@ import { hostLink, guestLink, type GuestLink, type HostLink } from './net/webrtc
 import type { Link } from './net/link';
 import type { MatchResult, Transport } from './net/transport';
 import { GameAudio } from './audio';
-import { cameraPose, eyePosition, muzzlePosition } from '../shared/combat';
+import { aimsDownSights, cameraPose, eyePosition, muzzlePosition } from '../shared/combat';
 import {
   burialPushIn,
   burialShot,
@@ -597,7 +597,7 @@ function activate(next: Transport): void {
   bodyCam.lastYaw = 0;
   bodyCam.lastPitch = 0;
   firstPerson.setVisible(false);
-  hud.setScope(false, 1);
+  hud.setScope(false, 1, false);
   resetDeathCam();
 }
 
@@ -1366,7 +1366,7 @@ function frame(nowMs: number): void {
       view.camera.fov = fov;
       view.camera.updateProjectionMatrix();
       input.zoom = 1;
-      hud.setScope(false, 1);
+      hud.setScope(false, 1, false);
       firstPerson.setVisible(false);
       // The duel's bodies are not the lobby's: drop them or they stand in the
       // hub for ever, since the hub syncs its own set.
@@ -1478,12 +1478,16 @@ function frame(nowMs: number): void {
       const aimed = local.scoped && local.alive;
       scope += ((aimed ? 1 : 0) - scope) * Math.min(1, dt * (aimed ? 20 : 14));
       if (scope < 0.002) scope = 0;
+      // The raise is first person for every slot, but only a gun has a lens:
+      // right mouse with the cleaver or the patch kit in hand comes up to the
+      // eye without a zoom, so the body camera stays at its own FOV.
+      const lens = scope * (aimsDownSights(getWeapon(local.loadout[local.activeSlot] ?? '')) ? 1 : 0);
 
       // Speed / slide FOV, a little lateral roll and landing dip: all visual.
       const speed = Math.hypot(local.vel.x, local.vel.z);
       const sprintBlend = clamp((speed - 6.2) / 3.4, 0, 1);
       const hipFov = BASE_FOV + (local.sliding ? SLIDE_FOV : sprintBlend * SPRINT_FOV);
-      fov += (hipFov + (SCOPE_FOV - hipFov) * scope - fov) * Math.min(1, dt * 9);
+      fov += (hipFov + (SCOPE_FOV - hipFov) * lens - fov) * Math.min(1, dt * 9);
       if (Math.abs(fov - view.camera.fov) > 0.01) {
         view.camera.fov = fov;
         view.camera.updateProjectionMatrix();
@@ -1545,12 +1549,12 @@ function frame(nowMs: number): void {
         });
       }
 
-      hud.setScope(scope > 0.5, BASE_FOV / Math.max(1, fov));
+      hud.setScope(scope > 0.5, BASE_FOV / Math.max(1, fov), lens > 0.5);
     } else {
       scope = 0;
       input.zoom = 1;
       firstPerson.setVisible(false);
-      hud.setScope(false, 1);
+      hud.setScope(false, 1, false);
       if (Math.abs(view.camera.fov - BASE_FOV) > 0.01) {
         fov = BASE_FOV;
         view.camera.fov = BASE_FOV;
