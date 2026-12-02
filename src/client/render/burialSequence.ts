@@ -285,7 +285,7 @@ export class BurialSequence {
     // would slice the corpse in half with its top face as the body settles in.
     const pitW = PIT.cols * PIT.cell;
     const pitD = PIT.rows * PIT.cell;
-    const pitDepth = PIT.layers * PIT.cell;
+    const pitDepth = PIT_DEPTH;
     const planeGeo = new THREE.PlaneGeometry(1, 1);
     const linerMat = new THREE.MeshStandardMaterial({
       color: 0x2e2118,

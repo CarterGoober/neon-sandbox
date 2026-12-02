@@ -953,9 +953,6 @@ peerNextButton?.addEventListener('click', (event) => {
   void peerNext();
 });
 
-/** Guards the swap while the failed socket is still being torn down. */
-let offlineStarting = false;
-
 /**
  * No server answered on `/ws`, so the lobby has nothing to put a body in it.
  * The lobby is a place, not a menu, so this stands the player in a local warmup
@@ -964,30 +961,24 @@ let offlineStarting = false;
  * rather than offering a key that would do nothing.
  */
 function startOfflineLobby(): void {
-  if (offlineStarting) return;
-  // Already standing in the offline lobby: a late status must not rebuild it.
+  // Already standing in it: a late status from the torn-down socket must not
+  // build a second world. The socket's close event is async and `dispose` has
+  // already dropped it, so this single check is the whole re-entry story.
   if (transport instanceof LocalTransport && transport.inWarmup) return;
-  offlineStarting = true;
-  try {
-    const next = new LocalTransport(arena, {
-      id: 'local',
-      name: 'YOU',
-      team: 0,
-      bots: [],
-      warmup: true,
-      spawn: arena.hubSpawns[0],
-    });
-    activate(next);
-    lobbyState = 'lobby';
-    queueReady = false;
-    applyReady();
-    setStatus('OFFLINE · NO SERVER');
-    if (modeLabel) modeLabel.textContent = 'OFFLINE';
-    setNet('OFFLINE');
-    applyScreen();
-  } finally {
-    offlineStarting = false;
-  }
+  const next = new LocalTransport(arena, {
+    id: 'local',
+    name: 'YOU',
+    team: 0,
+    bots: [],
+    warmup: true,
+  });
+  activate(next);
+  lobbyState = 'lobby';
+  queueReady = false;
+  applyReady();
+  setStatus('OFFLINE · NO SERVER');
+  if (modeLabel) modeLabel.textContent = 'OFFLINE';
+  applyScreen();
 }
 
 /**

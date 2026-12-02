@@ -1,7 +1,7 @@
 import type { Arena } from '../../shared/arena';
 import type { BotDifficulty } from '../../shared/bots';
 import { Match, TICK_RATE } from '../../shared/match';
-import type { InputFrame, PlayerState, SimEvent, Snapshot, Vec3 } from '../../shared/types';
+import type { InputFrame, PlayerState, SimEvent, Snapshot } from '../../shared/types';
 import { bracketSnapshots, interpolatePlayer } from './interpolation';
 import type { MatchResult, Transport } from './transport';
 
@@ -19,8 +19,6 @@ export interface LocalTransportOptions {
    * bots. This is the offline lobby, for a page that reached no server.
    */
   warmup?: boolean;
-  /** Where the body starts, when the caller has a particular pad in mind. */
-  spawn?: { pos: Vec3; yaw: number };
   onOver?(result: MatchResult): void;
 }
 
@@ -45,11 +43,7 @@ export class LocalTransport implements Transport {
     this.localId = options.id;
     this.onOver = options.onOver;
     this.inWarmup = options.warmup === true;
-    const body = this.match.addPlayer({ id: options.id, name: options.name, team: options.team });
-    if (options.spawn) {
-      body.pos = { ...options.spawn.pos };
-      body.yaw = options.spawn.yaw;
-    }
+    this.match.addPlayer({ id: options.id, name: options.name, team: options.team });
     for (const bot of options.bots) {
       this.match.addPlayer({
         id: bot.id,
