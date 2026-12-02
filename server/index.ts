@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { AddressInfo } from 'node:net';
 import { createSandboxArena } from '../src/shared/arena';
+import { BUILD_ID } from '../src/shared/build';
 import {
   MAX_NAME_LENGTH,
   PROTOCOL_VERSION,
@@ -52,6 +53,8 @@ export interface ServerHealth {
   status: 'ok' | 'shutting_down';
   uptimeSec: number;
   protocol: number;
+  /** The release this process was built from: the same id the client bundle carries. */
+  build: string;
   connections: number;
   sessions: number;
   rooms: number;
@@ -219,6 +222,7 @@ export function startServer(
     status: closing ? 'shutting_down' : 'ok',
     uptimeSec: Math.round(process.uptime()),
     protocol: PROTOCOL_VERSION,
+    build: BUILD_ID,
     connections: wss.clients.size,
     sessions: byPlayer.size,
     rooms: rooms.size,

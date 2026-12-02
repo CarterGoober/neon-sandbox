@@ -841,6 +841,17 @@ body.dead-cam #slide-meter {
 }
 
 /* Online connection state (duel only) */
+/* The release the page was built from. Quiet, and next to the network chip, so
+   "is this the build I deployed?" has an answer on screen. */
+#build-tag {
+  position: absolute;
+  right: 26px;
+  top: 46px;
+  font-size: 8px;
+  letter-spacing: 0.2em;
+  color: rgba(255, 255, 255, 0.32);
+}
+
 #net-status {
   position: absolute;
   right: 26px;

@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { WebSocket } from 'ws';
+import { BUILD_ID } from '../src/shared/build';
 import { PROTOCOL_VERSION, type ClientMessage, type ServerMessage } from '../src/shared/protocol';
 import type { Snapshot } from '../src/shared/types';
 
@@ -64,13 +65,16 @@ function report(title: string): void {
 
 // --- a live site: the page, the bundle it names, and the socket beside it ---
 /**
- * A 200 is not enough: the bundle also has to be this build. The bundle only
- * carries the client (never the server's start-up line, which names the
- * protocol), so the marker is a client string. This one dates from the sighting
- * scope commit, so an older deploy fails even though it serves a page. Move it
- * when a change should be able to prove itself served.
+ * A 200 is not enough: the bundle also has to be this build. The client carries
+ * `BUILD_ID` as `BUILD <id>` (HUD footer) and as the bare id constant, and the
+ * server reports the same id from /health. The expected id is the live
+ * server's own, so the check proves the page served beside the socket is the
+ * same release it is running; if the site is static and has no /health, it is
+ * this checkout's id, which is what `npm run build` just stamped into the
+ * bundle being deployed. The bare id is what the minifier leaves, so that is
+ * the marker; "BUILD " is only around it in a template the bundler folds.
  */
-const BUILD_TEXT = 'RECONNECTING';
+const BUILD_TEXT = (id: string): string => id;
 
 interface Client {
   ws: WebSocket;
@@ -117,6 +121,22 @@ function connectTo(url: string): Promise<Client> {
 
 if (process.argv[2]) {
   const site = process.argv[2].replace(/\/+$/, '');
+  let liveBuild = BUILD_ID;
+  let serverBuild = 'none (static host)';
+  const health = await fetch(`${site}/health`).catch(() => null);
+  if (health?.status === 200) {
+    const body = (await health.json().catch(() => null)) as { build?: unknown } | null;
+    if (typeof body?.build === 'string' && body.build !== '') {
+      liveBuild = body.build;
+      serverBuild = body.build;
+    }
+  }
+  check(
+    'the live server reports the build its page must carry',
+    serverBuild !== 'none (static host)' ? liveBuild === BUILD_ID : true,
+    `/health build ${serverBuild}, this checkout ${BUILD_ID}`,
+  );
+
   const page = await fetch(`${site}/`);
   const html = await page.text();
   const js = html.match(/\/assets\/[^"']+\.js/)?.[0] ?? '';
@@ -129,11 +149,12 @@ if (process.argv[2]) {
 
   const script = js ? await fetch(site + js) : null;
   const bundle = script ? await script.text() : '';
-  const current = bundle.includes(BUILD_TEXT);
+  const marker = BUILD_TEXT(liveBuild);
+  const current = bundle.includes(marker);
   check(
     'the live bundle answers 200 and is this build',
     script?.status === 200 && current,
-    `${script?.status ?? 'not fetched'}, ${bundle.length} bytes, "${BUILD_TEXT}" ${current ? 'found' : 'missing'}`,
+    `${script?.status ?? 'not fetched'}, ${bundle.length} bytes, "${marker}" ${current ? 'found' : 'missing'}`,
   );
 
   const style = css ? await fetch(site + css) : null;
@@ -229,8 +250,12 @@ if (listening) {
   const health = await fetch(`${base}/health`);
   const body = (await health.json()) as Record<string, unknown>;
   check(
-    'health answers 200 JSON with the live protocol',
-    health.status === 200 && body.status === 'ok' && body.protocol === PROTOCOL_VERSION,
+    'health answers 200 JSON with the live protocol and a build id',
+    health.status === 200 &&
+      body.status === 'ok' &&
+      body.protocol === PROTOCOL_VERSION &&
+      typeof body.build === 'string' &&
+      body.build !== '',
     `${health.status} ${JSON.stringify(body)}`,
   );
   check(

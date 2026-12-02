@@ -1,4 +1,20 @@
+import { execFileSync } from 'node:child_process';
 import { defineConfig } from 'vite';
+
+// The build id: the commit when there is one, so a deployed page can name its
+// own release, and a clock otherwise (a tarball with no git still gets one).
+// The server reads the same id from src/shared/build.ts, so the bundle and
+// /health report the same release.
+const buildId = (
+  process.env.BUILD_ID ??
+  (() => {
+    try {
+      return execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { encoding: 'utf8' }).trim();
+    } catch {
+      return `t${Date.now().toString(36)}`;
+    }
+  })()
+);
 
 // Additional hostnames (cloud preview hosts) are supplied per-process:
 //   __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=abc.style.dev npm run dev
@@ -35,5 +51,8 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
+  },
+  define: {
+    __BUILD_ID__: JSON.stringify(buildId),
   },
 });

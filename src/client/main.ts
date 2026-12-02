@@ -42,6 +42,7 @@ import {
   type MatchFormat,
   type MatchInfo,
 } from '../shared/protocol';
+import { BUILD_ID } from '../shared/build';
 import { setBurialCue } from './render/burialSequence';
 import { StationViews } from './render/stations';
 import { ArmouryView } from './render/armoury';
@@ -123,6 +124,9 @@ const peerHint = document.getElementById('peer-hint');
 const peerNextButton = document.getElementById('peer-next') as HTMLButtonElement | null;
 const modeLabel = document.getElementById('mode-label');
 const netStatus = document.getElementById('net-status');
+// The same id /health reports, so a page can say which release it is.
+const buildTag = document.getElementById('build-tag');
+if (buildTag) buildTag.textContent = `BUILD ${BUILD_ID}`;
 const lobbyRoster = document.getElementById('lobby-roster');
 const lobbyCount = document.getElementById('lobby-count');
 const lobbyNames = document.getElementById('lobby-names');
