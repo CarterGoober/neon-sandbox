@@ -1076,6 +1076,7 @@ body.in-hub #hud {
 #lobby.searching .callsign,
 #lobby.searching #format,
 #lobby.searching #difficulty,
+#lobby.searching #poses,
 #lobby.searching .lobby-actions {
   display: none;
 }
@@ -1129,6 +1130,70 @@ body.in-hub #hud {
   color: #fff;
   background: var(--red);
   border-color: var(--red);
+}
+
+#poses {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  align-items: stretch;
+  gap: 6px;
+  margin-bottom: 8px;
+  /* The card scrolls, so the row must not be the child that gives way. */
+  flex: none;
+}
+
+#poses .caption {
+  grid-column: 1 / -1;
+  font-size: 9px;
+  letter-spacing: 0.24em;
+  color: rgba(18, 16, 20, 0.45);
+}
+
+#poses button {
+  display: grid;
+  gap: 1px;
+  min-height: 36px;
+  padding: 6px 0;
+  line-height: 1.25;
+  font-family: inherit;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: rgba(18, 16, 20, 0.55);
+  background: transparent;
+  border: 1px solid rgba(18, 16, 20, 0.16);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+#poses button b {
+  font-weight: 600;
+}
+
+#poses button span {
+  font-size: 7px;
+  letter-spacing: 0.16em;
+  color: rgba(18, 16, 20, 0.4);
+}
+
+#poses button:hover:not(:disabled) {
+  border-color: var(--red);
+  color: var(--red-deep);
+}
+
+#poses button.selected {
+  color: #fff;
+  background: var(--red);
+  border-color: var(--red);
+}
+
+#poses button.selected span {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+#poses button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 #quick-match {

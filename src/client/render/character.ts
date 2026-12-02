@@ -33,6 +33,17 @@ const HIP_Y = 0.74;
 const SHOULDER_Y = 1.3;
 const HEAD_Y = 1.63;
 
+/** Shoulder angles for each lobby pose, in radians, on the arm pivots. */
+const POSE_POSES: Record<string, { armL: readonly [number, number, number]; armR: readonly [number, number, number] }> = {
+  ready: { armL: [0.1, 0, 0.1], armR: [0.1, 0, -0.1] },
+  // Arms folded: both come forward and meet across the chest, right over left.
+  crossed: { armL: [1.38, 0, 0.34], armR: [1.26, 0, -0.48] },
+  // The right hand comes up to the brow, the left stays down.
+  salute: { armL: [0.1, 0, 0.1], armR: [2.35, 0, -0.45] },
+  // Both arms out and up: a bodybuilder's flex.
+  flex: { armL: [0.25, 0, -1.5], armR: [0.25, 0, 1.5] },
+};
+
 /**
  * Procedural voxel character: oversized head, boxy torso, neon team accents.
  * The view is driven entirely by authoritative PlayerState, so every client
@@ -61,6 +72,8 @@ export class CharacterView {
   private weaponId = '';
   private phase = 0;
   private recoil = 0;
+  /** Which lobby pose the free arms settle into when the body stands still. */
+  private pose = 'ready';
   /** Seconds spent fallen; drives the grave plot and the body sinking under. */
   private deadFor = 0;
 
@@ -70,6 +83,8 @@ export class CharacterView {
     private readonly arena?: Arena,
     /** A lobby ghost: translucent, unarmed and never casting a shadow. */
     private readonly ghost = false,
+    /** A lobby body: no weapon, free arms for the walk and for poses. */
+    private readonly lobby = false,
   ) {
     const skin = new THREE.MeshStandardMaterial({
       map: bodyTexture(palette.base, palette.dark, palette.light),
@@ -158,7 +173,7 @@ export class CharacterView {
 
   setWeapon(id: string): void {
     // Weapon materials are shared module-wide, so a ghost simply stays unarmed.
-    if (this.ghost || id === this.weaponId) return;
+    if (this.ghost || this.lobby || id === this.weaponId) return;
     this.weaponId = id;
     if (this.weapon) {
       this.hand.remove(this.weapon);
@@ -174,6 +189,35 @@ export class CharacterView {
   /** Visual kick for a shot; purely cosmetic, never read by the simulation. */
   kick(amount = 0.7): void {
     this.recoil = Math.min(1.4, this.recoil + amount);
+  }
+
+  /** Which pose the lobby body holds while it stands still. */
+  setPose(id: string): void {
+    this.pose = id;
+  }
+
+  /**
+   * Lobby arms are free of a gun: they swing with the stride while the body
+   * walks the hub and ease into the equipped pose once it stops. Match bodies
+   * never come through here, so the aim pose above stays exactly as it was.
+   */
+  private animateLobby(dt: number, speed: number, moving: boolean): void {
+    if (moving) {
+      const swing = Math.sin(this.phase) * Math.min(0.85, 0.24 + speed * 0.06);
+      this.armL.rotation.set(-swing + 0.12, 0, 0.14);
+      this.armR.rotation.set(swing + 0.12, 0, -0.14);
+      return;
+    }
+    const target = POSE_POSES[this.pose] ?? POSE_POSES.ready;
+    if (!target) return;
+    const k = Math.min(1, dt * 7);
+    const ease = (node: THREE.Group, angles: readonly [number, number, number]): void => {
+      node.rotation.x += (angles[0] - node.rotation.x) * k;
+      node.rotation.y += (angles[1] - node.rotation.y) * k;
+      node.rotation.z += (angles[2] - node.rotation.z) * k;
+    };
+    ease(this.armL, target.armL);
+    ease(this.armR, target.armR);
   }
 
   update(p: PlayerState, dt: number): void {
@@ -226,7 +270,9 @@ export class CharacterView {
 
     const bobArm = moving ? Math.sin(this.phase * 2) * 0.035 : 0;
 
-    if (holdingGun) {
+    if (this.lobby) {
+      this.animateLobby(dt, speed, moving);
+    } else if (holdingGun) {
       this.armR.rotation.set(1.08 + bobArm - this.recoil * 0.24, 0.08, -0.32);
       this.armL.rotation.set(1.0 + bobArm, -0.14, 0.6);
     } else if (kind === 'melee') {
@@ -238,7 +284,7 @@ export class CharacterView {
     }
 
     // Weapon sits in the right hand for every slot, not just guns.
-    this.hand.visible = true;
+    this.hand.visible = !this.lobby;
     this.hand.position.set(
       holdingGun ? 0.48 : kind === 'melee' ? 0.42 : 0.32,
       holdingGun ? 1.3 : kind === 'melee' ? 1.36 : 1.22,

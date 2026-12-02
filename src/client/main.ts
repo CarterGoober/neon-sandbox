@@ -10,7 +10,8 @@ import { stationAt } from '../shared/stations';
 import { armouryAt, armouryBoard } from '../shared/armoury';
 import { PLAYER_LOADOUT } from '../shared/weapons';
 import { GUN_LADDER, nextGun, nextUnlock } from '../shared/unlocks';
-import { bankWin, banksWin, readWins } from './profile';
+import { DEFAULT_POSE, POSES, poseById, poseUnlocked } from '../shared/poses';
+import { bankKills, bankWin, banksWin, readKills, readPose, readWins, writePose } from './profile';
 import { CHIP_CELLS } from '../shared/destruction';
 import { Hud } from './ui/hud';
 import { InputController } from './input';
@@ -27,6 +28,7 @@ import { cameraPose, eyePosition, muzzlePosition } from '../shared/combat';
 import {
   burialPushIn,
   burialShot,
+  clearBoom,
   mixShots,
   spectateAngle,
   spectateShot,
@@ -42,7 +44,7 @@ import {
 import { setBurialCue } from './render/burialSequence';
 import { StationViews } from './render/stations';
 import { ArmouryView } from './render/armoury';
-import { clamp, rightFromYaw } from '../shared/math';
+import { clamp, forwardFromYawPitch, rightFromYaw } from '../shared/math';
 import type { PlayerState, SimEvent, Vec3 } from '../shared/types';
 
 const BASE_FOV = 78;
@@ -394,8 +396,17 @@ function idlePlayer(id: string, name: string, pos: Vec3, yaw: number): PlayerSta
   return { ...IDLE_PLAYER, id, name, pos: { ...pos }, yaw };
 }
 
-const hubView = new CharacterView(view.scene, paletteForTeam(0), arena);
+const hubView = new CharacterView(view.scene, paletteForTeam(0), arena, false, true);
 view.scene.add(hubView.root);
+
+/**
+ * Kills bank the pose ladder the way wins bank the guns, and the equipped pose
+ * lives with them so the lobby body comes back posed the next visit.
+ */
+let kills = readKills();
+let pose = poseById(readPose());
+if (!poseUnlocked(pose, kills)) pose = poseById(DEFAULT_POSE);
+hubView.setPose(pose.id);
 /** Stand-in body while the shared warmup has not answered yet. */
 const HUB_IDLE = idlePlayer('hub', 'YOU', hubPad.pos, hubPad.yaw);
 
@@ -414,7 +425,7 @@ function syncHubBodies(states: PlayerState[], selfId: string, dt: number): void 
     kept.add(state.id);
     let body = hubBodies.get(state.id);
     if (!body) {
-      body = new CharacterView(view.scene, paletteForTeam(1), arena, true);
+      body = new CharacterView(view.scene, paletteForTeam(1), arena, true, true);
       view.scene.add(body.root);
       hubBodies.set(state.id, body);
     }
@@ -441,6 +452,26 @@ function placeHubCamera(pos: Vec3): void {
   }
   view.camera.position.set(pos.x - 1.4, 1.78, pos.z - 3.6);
   view.camera.lookAt(pos.x + 1.6, 1.02, pos.z - 0.2);
+}
+
+/**
+ * Free roam is third person: the same body a match shows, seen over the right
+ * shoulder. First person hid the character for as long as you were walking,
+ * which is the one thing the lobby exists to show.
+ */
+function placeHubFollow(p: PlayerState): void {
+  const forward = forwardFromYawPitch(p.yaw, 0);
+  const right = rightFromYaw(p.yaw);
+  const focus = { x: p.pos.x, y: p.pos.y + 1.36, z: p.pos.z };
+  const wanted = {
+    x: p.pos.x - forward.x * 3.0 + right.x * 0.55,
+    y: p.pos.y + 1.95,
+    z: p.pos.z - forward.z * 3.0 + right.z * 0.55,
+  };
+  const { pos } = clearBoom(arena, focus, wanted, 0.3);
+  view.camera.position.set(pos.x, pos.y, pos.z);
+  const lift = clamp(p.pitch * 1.8, -1.4, 1.4);
+  view.camera.lookAt(focus.x + right.x * 0.2, focus.y + lift, focus.z + right.z * 0.2);
 }
 
 /**
@@ -579,13 +610,28 @@ function showResult(result: MatchResult): void {
   const practice = active?.mode === 'practice';
   const before = wins;
   if (first && banksWin(won, practice, result.reason)) wins = bankWin();
+  // Kills are earned whatever the scoreline says, but practice bots are cheap
+  // and would open every pose in a couple of minutes.
+  const beforeKills = kills;
+  if (first && !practice) {
+    kills = bankKills(me?.kills ?? 0);
+    if (kills !== beforeKills) renderPoses();
+  }
   showingResult = true;
   document.exitPointerLock();
   if (resultTitle) {
     resultTitle.textContent = result.winner === -1 ? 'DRAW' : won ? 'VICTORY' : 'DEFEAT';
   }
   if (resultScore) resultScore.textContent = `${result.rounds[0]} — ${result.rounds[1]} ROUNDS`;
-  if (resultUnlock) resultUnlock.textContent = unlockLine(won, wins > before, practice);
+  const openedPose = POSES.find(
+    (option) => !poseUnlocked(option, beforeKills) && poseUnlocked(option, kills),
+  );
+  const unlockText = unlockLine(won, wins > before, practice);
+  if (resultUnlock) {
+    resultUnlock.textContent = openedPose
+      ? `${unlockText ? `${unlockText} · ` : ''}${openedPose.name} POSE`
+      : unlockText;
+  }
   show(resultScreen, true);
   applyScreen();
 }
@@ -1041,6 +1087,45 @@ for (const button of difficultyButtons) {
   });
 }
 
+const posesRow = document.getElementById('poses');
+
+/** Pose row: owned poses pick themselves, locked ones show their kill price. */
+function renderPoses(): void {
+  if (!posesRow) return;
+  for (const old of posesRow.querySelectorAll('button')) old.remove();
+  for (const option of POSES) {
+    const unlocked = poseUnlocked(option, kills);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.pose = option.id;
+    button.classList.toggle('selected', option.id === pose.id);
+    button.setAttribute('aria-pressed', String(option.id === pose.id));
+    button.disabled = !unlocked;
+    const name = document.createElement('b');
+    name.textContent = option.name;
+    const cost = document.createElement('span');
+    cost.textContent = unlocked ? 'OWNED' : `${option.unlockKills} KILLS`;
+    button.append(name, cost);
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      equipPose(option.id);
+    });
+    posesRow.append(button);
+  }
+}
+
+function equipPose(id: string): void {
+  const next = poseById(id);
+  if (!poseUnlocked(next, kills)) return;
+  pose = next;
+  writePose(next.id);
+  hubView.setPose(next.id);
+  audio.ui();
+  renderPoses();
+}
+
+renderPoses();
+
 for (const button of formatButtons) {
   button.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -1216,12 +1301,12 @@ function frame(nowMs: number): void {
   const walking = inHub && local !== null && input.isLocked;
   if (inHub) {
     hubView.update(body, dt);
-    // Walking is first person on the same aim rig a match uses; otherwise the
-    // hub shot holds over the body while the panel is up.
-    if (walking) placeCamera(body);
+    // Walking follows the body over the shoulder; the start screen holds one
+    // fixed three-quarter shot beside the card.
+    if (walking) placeHubFollow(body);
     else placeHubCamera(body.pos);
   }
-  hubView.root.visible = inHub && !walking;
+  hubView.root.visible = inHub;
   for (const ghost of hubBodies.values()) ghost.root.visible = inHub;
   if (inHub !== lastInHub) {
     lastInHub = inHub;
