@@ -1608,14 +1608,7 @@ function input(partial: Partial<InputFrame>): InputFrame {
       `the raised ${named} is first person from the eye`,
       shooter.scoped && gap < 1e-9,
       `scoped ${shooter.scoped}, ${gap.toFixed(4)} m from the eye`,
-    );
-    const sighted = shooter.scoped && aimsDownSights(WEAPONS[named]);
-    check(
-      `the raised ${named} gets no tighter cone`,
-      !sighted,
-      `sighted in ${sighted}`,
-    );
-  }
+    );  }
 }
 
 let failed = 0;

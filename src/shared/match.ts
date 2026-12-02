@@ -19,7 +19,6 @@ import { POSES } from './poses';
 import { MOVE, stepMovement } from './movement';
 import { CHIP_CELLS, CHIP_RADIUS } from './destruction';
 import {
-  aimsDownSights,
   cameraPose,
   gunDamage,
   meleeHits,
@@ -547,9 +546,7 @@ export class Match {
     }
 
     const pose = cameraPose(p, this.arena);
-    // The tighter cone is a sighted-in gun. A raised blade or kit never widens
-    // past its own spread anyway, but keep the rule in one place.
-    const spread = spreadDegFor(def.spreadDeg, p.scoped && aimsDownSights(def));
+    const spread = spreadDegFor(def.spreadDeg, p.scoped);
     const rays: ShotRay[] = [];
     for (let i = 0; i < def.pellets; i++) {
       const dir = spreadDirection(pose.dir, spread, this.rng);
