@@ -24,8 +24,13 @@ import type { TeamPalette } from './character';
  * the skybox through it.
  */
 
-/** Points the grave has to own: the pit oval, the heap, and the shovel's lane. */
-const GRAVE_PROBES: ReadonlyArray<readonly [number, number]> = [
+/**
+ * The hole's own footprint, with a cell of margin. Footing is judged on these
+ * alone: the shovel and the heap can stand on a step without anything being
+ * wrong, but the hole cannot, so a death near the edge of a platform still digs
+ * where the body fell instead of moving down onto the ground below.
+ */
+const PIT_PROBES: ReadonlyArray<readonly [number, number]> = [
   [0, 0],
   [0.75, 0],
   [-0.75, 0],
@@ -35,10 +40,16 @@ const GRAVE_PROBES: ReadonlyArray<readonly [number, number]> = [
   [-0.75, -1.2],
   [0.75, -1.2],
   [-0.75, 1.2],
+];
+
+/** The shovel's lane and the heap's footing: clear of furniture is all they need. */
+const LANE_PROBES: ReadonlyArray<readonly [number, number]> = [
   [-1.45, -1.0],
   [-2.1, -1.0],
   [-0.8, -1.0],
 ];
+
+const GRAVE_PROBES = [...PIT_PROBES, ...LANE_PROBES];
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -67,7 +78,7 @@ interface GravePlot {
  * or a wall already owns that footing the grave turns a quarter at a time, and
  * if no side of the body has room it steps out a ring further.
  *
- * A side only counts when the ground under the whole grave is one unbroken
+ * A side only counts when the ground under the hole itself is one unbroken
  * surface. A grave offset from a crate top hangs in the air beside the crate:
  * nothing to cut, a collar floating at platform height, and a body dropped into
  * the void under it. A crate is smaller than the grave, so such a death is dug
@@ -81,18 +92,25 @@ function chooseGrave(feet: THREE.Vector3, yaw: number, arena?: Arena): GravePlot
   let bestScore = -1;
   for (const step of [1, 1.75]) {
     for (let turn = 0; turn < 4; turn++) {
-      const offset = base
-        .clone()
-        .multiplyScalar(step)
-        .applyAxisAngle(UP, yaw + (turn * Math.PI) / 2);
-      let clear = 0;
+      const angle = yaw + (turn * Math.PI) / 2;
+      const offset = base.clone().multiplyScalar(step).applyAxisAngle(UP, angle);
+      // The probes are drawn in the grave's own frame, so they turn with it. A
+      // world-aligned rectangle tested the wrong footprint on a turned grave.
+      const c = Math.cos(angle);
+      const s = Math.sin(angle);
+      const at = (px: number, pz: number): { x: number; z: number } => ({
+        x: feet.x + offset.x + px * c + pz * s,
+        z: feet.z + offset.z - px * s + pz * c,
+      });
+      const clear = GRAVE_PROBES.filter(([px, pz]) => {
+        const p = at(px, pz);
+        return !cameraBlocked(arena, { x: p.x, y: feet.y + 0.4, z: p.z }, 0.32);
+      }).length;
       let ground: number | null = null;
       let footed = true;
-      for (const [px, pz] of GRAVE_PROBES) {
-        const x = feet.x + offset.x + px;
-        const z = feet.z + offset.z + pz;
-        if (!cameraBlocked(arena, { x, y: feet.y + 0.4, z }, 0.32)) clear += 1;
-        const top = surfaceUnder(arena, x, z, feet.y);
+      for (const [px, pz] of PIT_PROBES) {
+        const p = at(px, pz);
+        const top = surfaceUnder(arena, p.x, p.z, feet.y);
         if (top === null || (ground !== null && Math.abs(top - ground) > 0.08)) {
           footed = false;
           break;
