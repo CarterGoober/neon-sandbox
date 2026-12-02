@@ -20,6 +20,8 @@ import {
 } from '../src/shared/burial';
 import { MOVE, stepMovement } from '../src/shared/movement';
 import { Destruction } from '../src/shared/destruction';
+import { GUN_LADDER, isUnlocked, nextGun, nextUnlock } from '../src/shared/unlocks';
+import { PLAYER_LOADOUT } from '../src/shared/weapons';
 import type { Arena } from '../src/shared/arena';
 import type { Aabb, InputFrame, PlayerState, Vec3 } from '../src/shared/types';
 
@@ -988,6 +990,63 @@ function input(partial: Partial<InputFrame>): InputFrame {
     'a stowed tube keeps its rockets',
     stowed && you.ammo[1] === 1,
     `${you.ammo[1]} rockets after the round trip`,
+  );
+}
+
+// --- Scenario I3: the gun ladder is earned, not given ---
+{
+  // The starting guns are free; every gun above them costs more than the last.
+  const paid = GUN_LADDER.map((gun) => gun.unlockWins ?? 0).filter((wins) => wins > 0);
+  check(
+    'the gun ladder climbs: a better gun costs more wins',
+    GUN_LADDER.filter((gun) => (gun.unlockWins ?? 0) === 0).length === 3 &&
+      paid.length === GUN_LADDER.length - 3 &&
+      paid.every((wins, i) => i === 0 || wins > paid[i - 1]!),
+    GUN_LADDER.map((gun) => `${gun.id}:${gun.unlockWins ?? 0}`).join(' '),
+  );
+
+  check(
+    'a fresh player owns only the starting guns',
+    GUN_LADDER.filter((gun) => isUnlocked(gun, 0))
+      .map((gun) => gun.id)
+      .join('+') === 'rifle+bazooka+shotgun',
+    GUN_LADDER.filter((gun) => isUnlocked(gun, 0)).map((gun) => gun.id).join(' + '),
+  );
+
+  check(
+    'the next unlock is the cheapest gun still locked',
+    nextUnlock(0)?.id === 'smg' &&
+      nextUnlock(2)?.id === 'smg' &&
+      nextUnlock(3)?.id === 'dmr' &&
+      nextUnlock(15) === null,
+    `0 → ${nextUnlock(0)?.id}, 3 → ${nextUnlock(3)?.id}, 15 → ${nextUnlock(15)?.id ?? 'all earned'}`,
+  );
+
+  /** Cycle slot 1 the way the break strip does and collect what it offers. */
+  const offered = (wins: number): string[] => {
+    const seen: string[] = [];
+    let loadout = [...PLAYER_LOADOUT];
+    for (let i = 0; i < 8; i++) {
+      const next = nextGun(loadout, 0, wins);
+      if (!next || seen.includes(next[0]!)) break;
+      seen.push(next[0]!);
+      loadout = next;
+    }
+    return seen;
+  };
+  const fresh = offered(0);
+  const veteran = offered(15);
+  check(
+    'locked guns are never offered in the break',
+    fresh.includes('rifle') &&
+      fresh.includes('shotgun') &&
+      !fresh.some((id) => id === 'smg' || id === 'dmr' || id === 'minigun'),
+    `0 wins: ${fresh.join(' + ')}`,
+  );
+  check(
+    'enough wins put every gun in the cycle',
+    veteran.includes('smg') && veteran.includes('dmr') && veteran.includes('minigun'),
+    `15 wins: ${veteran.join(' + ')}`,
   );
 }
 

@@ -51,6 +51,15 @@ export class GameAudio {
     } else if (weaponId === 'blade') {
       this.noise(0.2, 0.3, { type: 'bandpass', freq: 700, sweepTo: 2400, q: 1.8 });
       this.tone('triangle', 780, 240, 0.16, 0.12);
+    } else if (weaponId === 'dmr') {
+      // One heavy crack: a bigger round than the rifle, fired slowly.
+      this.noise(0.2, 0.6, { type: 'lowpass', freq: 2500, sweepTo: 300 });
+      this.tone('sine', 135, 48, 0.22, 0.46);
+      this.noise(0.04, 0.28, { type: 'bandpass', freq: 1800, q: 1.1 });
+    } else if (weaponId === 'minigun') {
+      // Short, high and dry, because it fires again in a moment.
+      this.noise(0.05, 0.3, { type: 'highpass', freq: 900 });
+      this.tone('square', 210, 120, 0.05, 0.2);
     } else if (weaponId === 'medkit') {
       this.tone('sine', 620, 880, 0.12, 0.18);
       this.tone('sine', 880, 1240, 0.14, 0.14, 0.09);

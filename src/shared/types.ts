@@ -54,6 +54,8 @@ export interface GunDef {
   explosive?: ExplosiveDef;
   /** A gun with this many shots gets them once per match and never reloads. */
   matchAmmo?: number;
+  /** Match wins needed before this gun can be picked. Absent means starting kit. */
+  unlockWins?: number;
 }
 
 export interface MeleeDef {

@@ -7,7 +7,9 @@ import { Effects } from './render/effects';
 import { Crater, Debris, RocketView, syncDamage } from './render/damage';
 import { BLAST_CELL_CAP } from '../shared/match';
 import { stationAt } from '../shared/stations';
-import { PLAYER_LOADOUT, WEAPONS } from '../shared/weapons';
+import { PLAYER_LOADOUT } from '../shared/weapons';
+import { nextGun, nextUnlock } from '../shared/unlocks';
+import { bankWin, readWins } from './profile';
 import { CHIP_CELLS } from '../shared/destruction';
 import { Hud } from './ui/hud';
 import { InputController } from './input';
@@ -109,6 +111,7 @@ const lobbyNames = document.getElementById('lobby-names');
 const audioState = document.getElementById('audio-state');
 const resultTitle = document.getElementById('result-title');
 const resultScore = document.getElementById('result-score');
+const resultUnlock = document.getElementById('result-unlock');
 const resultButton = document.getElementById('result-exit') as HTMLButtonElement | null;
 
 type LobbyState = 'lobby' | 'searching' | 'ready' | 'paused';
@@ -318,26 +321,9 @@ window.addEventListener('keydown', (event) => {
 
 /* ------------------------------------------------------- break loadout */
 
-/** The next gun one slot can hold, or null when that slot has nothing to swap. */
-function swapGun(loadout: string[], slot: number): string[] | null {
-  const current = loadout[slot];
-  const def = current ? WEAPONS[current] : undefined;
-  if (!def || def.slotKind !== 'gun') return null;
-  const options = Object.values(WEAPONS).filter(
-    (gun) =>
-      gun.slotKind === 'gun' &&
-      // One tube a match, so it cannot become the second one in the loadout.
-      (gun.matchAmmo === undefined || gun.id === current || !loadout.includes(gun.id)),
-  );
-  const index = options.findIndex((gun) => gun.id === current);
-  const next = options[(index + 1) % options.length];
-  if (!next || next.id === current) return null;
-  const swapped = [...loadout];
-  swapped[slot] = next.id;
-  return swapped;
-}
-
 const SLOT_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 };
+/** Matches won, which is what the gun ladder is priced in. */
+let wins = readWins();
 /** The pick in progress, so quick presses chain instead of re-reading a stale snapshot. */
 let loadoutDraft: string[] | null = null;
 let loadoutSlot = -1;
@@ -352,7 +338,7 @@ window.addEventListener('keydown', (event) => {
   if (phase !== 'countdown' && phase !== 'intermission') return;
   const me = active.getPlayer(active.localId);
   if (!me) return;
-  const next = swapGun(loadoutDraft ?? me.loadout, slot);
+  const next = nextGun(loadoutDraft ?? me.loadout, slot, wins);
   if (!next) return;
   loadoutDraft = next;
   loadoutSlot = slot;
@@ -551,16 +537,38 @@ function matchLabel(info: MatchInfo): string {
   return `${facing} · WITH ${info.teammates.map((p) => p.name).join(' + ')}`;
 }
 
+/**
+ * What the result card says about the gun ladder: the win that just opened a
+ * weapon, or how many more wins the next one takes.
+ */
+function unlockLine(won: boolean, gainedOne: boolean): string {
+  const total = `${wins} ${wins === 1 ? 'WIN' : 'WINS'}`;
+  if (won && gainedOne) {
+    const earned = nextUnlock(wins - 1);
+    if (earned && earned.unlockWins === wins) return `${total} · UNLOCKED ${earned.name}`;
+  }
+  const next = nextUnlock(wins);
+  if (!next) return `${total} · EVERY WEAPON UNLOCKED`;
+  const left = (next.unlockWins ?? 0) - wins;
+  return `${total} · ${next.name} AT ${next.unlockWins} ${left === 1 ? 'WIN' : 'WINS'}`;
+}
+
 function showResult(result: { winner: number; rounds: [number, number] }): void {
   const active = transport;
   const me = active ? active.getPlayer(active.localId) : undefined;
   const myTeam = me?.team ?? 0;
+  // One bank per match: a repeated result call must not count the win twice.
+  const first = !showingResult;
+  const won = result.winner !== -1 && result.winner === myTeam;
+  const before = wins;
+  if (won && first) wins = bankWin();
   showingResult = true;
   document.exitPointerLock();
   if (resultTitle) {
-    resultTitle.textContent = result.winner === -1 ? 'DRAW' : result.winner === myTeam ? 'VICTORY' : 'DEFEAT';
+    resultTitle.textContent = result.winner === -1 ? 'DRAW' : won ? 'VICTORY' : 'DEFEAT';
   }
   if (resultScore) resultScore.textContent = `${result.rounds[0]} — ${result.rounds[1]} ROUNDS`;
+  if (resultUnlock) resultUnlock.textContent = unlockLine(won, wins > before);
   show(resultScreen, true);
   applyScreen();
 }

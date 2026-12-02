@@ -1189,8 +1189,15 @@ button.ghost:hover {
   color: rgba(18, 16, 20, 0.45);
 }
 
-#result-score {
+#result-unlock {
   margin: 0 0 18px;
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  color: rgba(18, 16, 20, 0.5);
+}
+
+#result-score {
+  margin: 0 0 8px;
   font-size: 12px;
   letter-spacing: 0.2em;
   color: rgba(18, 16, 20, 0.6);

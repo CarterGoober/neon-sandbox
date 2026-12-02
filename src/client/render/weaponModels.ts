@@ -69,6 +69,47 @@ function bazooka(): THREE.Group {
   return g;
 }
 
+function smg(): THREE.Group {
+  const g = new THREE.Group();
+  // Stubby body, long magazine, stubby barrel.
+  g.add(box(0.1, 0.12, 0.34, gunMat, 0, 0, -0.02));
+  g.add(box(0.045, 0.045, 0.2, gunMat, 0, 0.015, -0.26));
+  g.add(box(0.06, 0.17, 0.09, darkMat, 0, -0.13, 0.03));
+  g.add(box(0.05, 0.05, 0.18, gunMat, 0, -0.01, 0.26));
+  g.add(box(0.03, 0.04, 0.12, darkMat, 0, 0.08, -0.1));
+  g.add(box(0.022, 0.018, 0.2, neonMat, 0.052, 0.02, -0.1));
+  return g;
+}
+
+function dmr(): THREE.Group {
+  const g = new THREE.Group();
+  // Long barrel and a scope: the gun that reaches across the arena.
+  g.add(box(0.1, 0.12, 0.44, gunMat, 0, 0, -0.04));
+  g.add(box(0.04, 0.04, 0.62, gunMat, 0, 0.02, -0.5));
+  g.add(box(0.055, 0.055, 0.26, darkMat, 0, 0.1, -0.06));
+  g.add(box(0.03, 0.03, 0.2, neonMat, 0.032, 0.13, -0.06));
+  g.add(box(0.07, 0.16, 0.1, darkMat, 0, -0.12, 0));
+  g.add(box(0.08, 0.11, 0.24, gunMat, 0, -0.01, 0.28));
+  return g;
+}
+
+function minigun(): THREE.Group {
+  const g = new THREE.Group();
+  // A drum and a cluster of barrels.
+  g.add(box(0.2, 0.2, 0.5, gunMat, 0, 0, 0.02));
+  for (const [x, z] of [
+    [-0.06, -0.06],
+    [0.06, -0.06],
+    [-0.06, 0.06],
+    [0.06, 0.06],
+  ] as const) {
+    g.add(box(0.045, 0.045, 0.56, darkMat, x, z, -0.44));
+  }
+  g.add(box(0.24, 0.1, 0.16, darkMat, 0, -0.14, 0.1));
+  g.add(box(0.06, 0.04, 0.2, neonMat, 0.11, 0.06, 0.16));
+  return g;
+}
+
 function blade(): THREE.Group {
   const g = new THREE.Group();
   g.add(box(0.055, 0.26, 0.07, handleMat, 0, 0, 0.16));
@@ -93,6 +134,12 @@ export function createWeaponModel(id: string): THREE.Group {
       return bazooka();
     case 'shotgun':
       return shotgun();
+    case 'smg':
+      return smg();
+    case 'dmr':
+      return dmr();
+    case 'minigun':
+      return minigun();
     case 'blade':
       return blade();
     case 'medkit':
