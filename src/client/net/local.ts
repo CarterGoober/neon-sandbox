@@ -1,7 +1,7 @@
 import type { Arena } from '../../shared/arena';
 import type { BotDifficulty } from '../../shared/bots';
 import { Match, TICK_RATE } from '../../shared/match';
-import type { InputFrame, PlayerState, SimEvent, Snapshot } from '../../shared/types';
+import type { InputFrame, PlayerState, SimEvent, Snapshot, Vec3 } from '../../shared/types';
 import { bracketSnapshots, interpolatePlayer } from './interpolation';
 import type { MatchResult, Transport } from './transport';
 
@@ -14,6 +14,13 @@ export interface LocalTransportOptions {
   difficulty?: BotDifficulty;
   /** Practice restarts a lost round quickly instead of waiting the full 6 s. */
   intermissionSeconds?: number;
+  /**
+   * Open in the shared lobby warmup instead of a duel: one body, no round, no
+   * bots. This is the offline lobby, for a page that reached no server.
+   */
+  warmup?: boolean;
+  /** Where the body starts, when the caller has a particular pad in mind. */
+  spawn?: { pos: Vec3; yaw: number };
   onOver?(result: MatchResult): void;
 }
 
@@ -25,7 +32,7 @@ export interface LocalTransportOptions {
 export class LocalTransport implements Transport {
   readonly localId: string;
   readonly mode = 'practice' as const;
-  readonly inWarmup = false;
+  readonly inWarmup: boolean;
 
   private readonly match: Match;
   private readonly onOver?: (result: MatchResult) => void;
@@ -37,7 +44,12 @@ export class LocalTransport implements Transport {
     this.match = new Match(arena, 0x5a4db0, options.intermissionSeconds);
     this.localId = options.id;
     this.onOver = options.onOver;
-    this.match.addPlayer({ id: options.id, name: options.name, team: options.team });
+    this.inWarmup = options.warmup === true;
+    const body = this.match.addPlayer({ id: options.id, name: options.name, team: options.team });
+    if (options.spawn) {
+      body.pos = { ...options.spawn.pos };
+      body.yaw = options.spawn.yaw;
+    }
     for (const bot of options.bots) {
       this.match.addPlayer({
         id: bot.id,
@@ -47,8 +59,10 @@ export class LocalTransport implements Transport {
         difficulty: options.difficulty,
       });
     }
-    // Practice opens the same way a duel does, on the count-in.
-    this.match.beginCountdown();
+    // Practice opens the same way a duel does, on the count-in; the offline
+    // lobby opens as the warmup, where nothing can be damaged or won.
+    if (this.inWarmup) this.match.beginWarmup();
+    else this.match.beginCountdown();
     this.match.drainEvents();
     this.snapshots.push(this.match.snapshot());
   }

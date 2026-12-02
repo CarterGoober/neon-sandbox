@@ -263,6 +263,10 @@ function applyScreen(): void {
     panelTag.textContent = 'MATCH FOUND';
   } else if (lobbyState === 'paused') {
     panelTag.textContent = 'PAUSED · CLICK TO RESUME';
+  } else if (transport instanceof LocalTransport && transport.inWarmup) {
+    // A body in the hub with no server behind it: say so rather than claiming
+    // the online lobby is up.
+    panelTag.textContent = 'OFFLINE · LOBBY';
   } else {
     panelTag.textContent = 'ONLINE · PRACTICE';
   }
@@ -661,8 +665,15 @@ function duelEvents(): DuelEvents {
   return {
     onStatus: (text) => {
       setNet(text);
+      const offline = text === 'OFFLINE' || text.includes('CONNECTION LOST');
+      if (!offline) return;
       // Offline means we know nothing about the roster, so do not show a stale one.
-      if (text === 'OFFLINE') renderLobby([]);
+      renderLobby([]);
+      // A server that never answered still owes the player a lobby: stand them in
+      // the hub, so the site is a place to walk around without one. This covers
+      // both the quiet first dial failing and a stored session retrying for ever;
+      // a live duel has a body, so it is never swapped out from under the player.
+      if (transport?.getPlayer(transport.localId) === undefined) startOfflineLobby();
     },
     onWelcome: (token) => writeToken(token),
     onQueue: (waitedMs) => {
@@ -942,6 +953,43 @@ peerNextButton?.addEventListener('click', (event) => {
   void peerNext();
 });
 
+/** Guards the swap while the failed socket is still being torn down. */
+let offlineStarting = false;
+
+/**
+ * No server answered on `/ws`, so the lobby has nothing to put a body in it.
+ * The lobby is a place, not a menu, so this stands the player in a local warmup
+ * world instead: the hub, the pads, the armoury, all walkable, with no duel in
+ * it and no roster to fabricate. Anything that needs the server says OFFLINE
+ * rather than offering a key that would do nothing.
+ */
+function startOfflineLobby(): void {
+  if (offlineStarting) return;
+  // Already standing in the offline lobby: a late status must not rebuild it.
+  if (transport instanceof LocalTransport && transport.inWarmup) return;
+  offlineStarting = true;
+  try {
+    const next = new LocalTransport(arena, {
+      id: 'local',
+      name: 'YOU',
+      team: 0,
+      bots: [],
+      warmup: true,
+      spawn: arena.hubSpawns[0],
+    });
+    activate(next);
+    lobbyState = 'lobby';
+    queueReady = false;
+    applyReady();
+    setStatus('OFFLINE · NO SERVER');
+    if (modeLabel) modeLabel.textContent = 'OFFLINE';
+    setNet('OFFLINE');
+    applyScreen();
+  } finally {
+    offlineStarting = false;
+  }
+}
+
 /**
  * The lobby is where presence matters, so the page dials as soon as it loads.
  * With a stored token the dial also finds a live duel to rejoin and keeps
@@ -1146,9 +1194,13 @@ function frame(nowMs: number): void {
   stations.sync(station?.format ?? null, nowMs / 1000);
   // While a search is running the key does nothing, so the pill stops offering
   // it and reports the wait instead.
+  // Only a socket can put anyone in the queue, so the pad must not offer a key
+  // that would do nothing when the page is running without a server.
   const prompt =
     station && input.isLocked
-      ? `${lobbyState === 'searching' ? 'SEARCHING' : 'E · QUEUE'} · ${station.format.toUpperCase()}`
+      ? active instanceof SocketTransport
+        ? `${lobbyState === 'searching' ? 'SEARCHING' : 'E · QUEUE'} · ${station.format.toUpperCase()}`
+        : `OFFLINE · ${station.format.toUpperCase()}`
       : null;
   if (prompt !== lastPrompt) {
     lastPrompt = prompt;
