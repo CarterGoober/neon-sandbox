@@ -101,10 +101,14 @@ export class CharacterView {
   /** Seconds spent fallen; drives the grave plot and the body sinking under. */
   private deadFor = 0;
   private tagOpacity = 1;
+  /** Accent the current tag texture was drawn with. */
+  private tagAccent = -1;
 
   constructor(
     private readonly scene: THREE.Scene,
-    private readonly palette: TeamPalette,
+    // Mutable: a shop skin repaints the body, and the burial keeps the new
+    // palette rather than the one this body spawned with.
+    private palette: TeamPalette,
     private readonly arena?: Arena,
     /** A lobby ghost: translucent, unarmed and never casting a shadow. */
     private readonly ghost = false,
@@ -239,8 +243,11 @@ export class CharacterView {
    */
   setName(name: string, accent = 0xffffff): void {
     const clean = name.trim().slice(0, 12);
-    if (clean === this.tagName) return;
+    // The same callsign can need a new colour: a skin or team accent change
+    // must repaint the tag, not just the body under it.
+    if (clean === this.tagName && accent === this.tagAccent) return;
     this.tagName = clean;
+    this.tagAccent = accent;
     const material = this.tag.material as THREE.SpriteMaterial;
     const old = material.map;
     if (clean === '') {
@@ -261,6 +268,9 @@ export class CharacterView {
 
   /** Repaint this body in another palette; used when a shop skin is equipped. */
   setPalette(palette: TeamPalette): void {
+    this.palette = palette;
+    // Keep the floating callsign in step with the accent it sits above.
+    if (this.tagName !== '') this.setName(this.tagName, palette.accent);
     const old = this.skin.map;
     this.skin.map = bodyTexture(palette.base, palette.dark, palette.light);
     this.skin.emissive.setHex(palette.accent);

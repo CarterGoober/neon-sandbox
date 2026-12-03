@@ -950,11 +950,6 @@ function startDuel(readyNow = false): void {
   ask(next);
 }
 
-/**
- * The armoury board: one row per gun with its price, or the fact that it is
- * already yours. Built from the shared ladder, so it cannot drift from the
- * picker in the break.
- */
 /** The four slots, named, for the armoury header. */
 function loadoutLine(): string {
   return armouryLoadout.map((id, index) => `${index + 1} ${getWeapon(id)?.name ?? id}`).join(' · ');
@@ -970,8 +965,9 @@ function stationPanelOpen(): boolean {
 
 /**
  * The armoury board: one row per gun with its price or the fact that it is
- * already yours. Rows are selectable: arrows move, 1-4 pick the slot, E puts the
- * gun in it, so the wall is something you use rather than something you read.
+ * already yours. Rows are selectable: arrows (or W/S with the pointer free)
+ * move, 1-2 pick the gun slot, E puts the gun in it, so the wall is something
+ * you use rather than something you read.
  */
 function renderArmoury(open: boolean): void {
   show(armouryPanel, open);
