@@ -312,8 +312,19 @@ export class SocketTransport implements Transport {
 
   private connect(): void {
     if (this.disposed || this.ws !== null) return;
-    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(`${protocol}//${location.host}/ws`);
+    // A split deployment (static client, match server elsewhere) sets this to
+    // the server's public origin; an empty tag keeps the usual same-origin
+    // socket. The origin can be http(s) or ws(s); /ws is appended once.
+    const configured = document.querySelector<HTMLMetaElement>('meta[name="game-server"]')?.content?.trim();
+    let url: string;
+    if (configured) {
+      const base = configured.replace(/^http/, 'ws').replace(/\/+$/, '');
+      url = base.endsWith('/ws') ? base : `${base}/ws`;
+    } else {
+      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      url = `${protocol}//${location.host}/ws`;
+    }
+    const socket = new WebSocket(url);
     this.ws = socket;
 
     socket.addEventListener('open', () => {

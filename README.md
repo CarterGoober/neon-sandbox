@@ -22,8 +22,10 @@ and cross-device persistence are still ahead; see the roadmap at the end.
 
 **Play it in the browser: <https://neon-sandbox-iy2dj9.freebuff.site/>** — the
 deployed client build. Practice vs bots and the walk-around lobby run entirely in
-your tab; the WebSocket duel needs the match server described under
-[Deploying](#deploying).
+your tab. The deployed page also points its WebSocket at a public tunnel to the
+match server (the `<meta name="game-server">` tag in its `index.html`), so online
+duels work while that server and tunnel stay up; a build without the tag uses
+same-origin `/ws` and is practice-only on a static host.
 
 ![A red fighter sliding across the white sandbox arena while an opponent trades shots from cover](artifacts/arena.webp)
 
@@ -485,10 +487,13 @@ one live duel over that same port with an authoritative body moving, and a
 ## Deploying
 
 One Node process serves the built client, the `/ws` socket and `/health`, so any
-host that can keep `npm run server` running behind TLS works. **Only the client is
+host that can keep `npm run server` running behind TLS works. **The client is
 hosted today**: <https://neon-sandbox-iy2dj9.freebuff.site/> serves the built
-`dist/` from Cloudflare as static files, so bot practice works there while `/ws`
-has nothing behind it. The steps below have not been run against a live account.
+`dist/` from Cloudflare as static files. Its `index.html` sets
+`<meta name="game-server" content="wss://…">` to a public tunnel to the match
+server, so the hosted page can play online while that tunnel is up; without the
+tag the client dials same-origin `/ws` and the static host is practice-only. The
+steps below have not been run against a live account.
 
 ### Fly.io — free plan, always on
 
