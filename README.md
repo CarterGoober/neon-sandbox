@@ -353,7 +353,9 @@ machine rather than the callsign.
   snapshot or another player.
 - **Name tags.** Every other player in the lobby and in a match carries a floating
   callsign above their head, tinted by their team or skin accent, faded with
-  distance and hidden for the dead. Your own tag is never drawn.
+  distance and hidden for the dead. Your own tag is never drawn. The hub draws
+  the eight closest other bodies (its spawn ring); the roster still lists
+  everyone in a larger lobby.
 
 ## Measured results
 

@@ -498,8 +498,13 @@ const hubStyles = new Map<string, string>();
 
 function syncHubBodies(states: PlayerState[], selfId: string, dt: number): void {
   const kept = new Set<string>();
-  for (const state of states) {
-    if (state.id === selfId || kept.size >= GHOST_LIMIT) continue;
+  const reachOf = (state: PlayerState): number =>
+    Math.hypot(state.pos.x - view.camera.position.x, state.pos.z - view.camera.position.z);
+  // Nearest bodies first, so the cap only ever hides somebody far away.
+  const others = states
+    .filter((state) => state.id !== selfId)
+    .sort((a, b) => reachOf(a) - reachOf(b));
+  for (const state of others.slice(0, GHOST_LIMIT)) {
     kept.add(state.id);
     let body = hubBodies.get(state.id);
     const palette = paletteForStyle(state.styleId, 1);
@@ -515,11 +520,7 @@ function syncHubBodies(states: PlayerState[], selfId: string, dt: number): void 
     if (typeof state.pose === 'string') body.setPose(state.pose);
     body.setName(state.name, palette.accent);
     // The same fade as a match: readable up close, gone past 30 m.
-    const reach = Math.hypot(
-      state.pos.x - view.camera.position.x,
-      state.pos.z - view.camera.position.z,
-    );
-    body.setTagOpacity(clamp(1 - (reach - 12) / 18, 0, 1));
+    body.setTagOpacity(clamp(1 - (reachOf(state) - 12) / 18, 0, 1));
     body.update(state, dt);
   }
   for (const [id, body] of hubBodies) {
@@ -1004,7 +1005,7 @@ function renderArmoury(open: boolean): void {
     }),
   );
   if (armouryHint) {
-    armouryHint.textContent = `LOADOUT ${loadoutLine()} · ↑↓/W-S ROW · 1-2 GUN SLOT · 3 BLADE · 4 MEDKIT · E EQUIP`;
+    armouryHint.textContent = `LOADOUT ${loadoutLine()} · ↑↓/W-S ROW · 1-2 GUN SLOT · E EQUIP · WALK AWAY TO CLOSE`;
   }
 }
 
@@ -1099,7 +1100,7 @@ function renderShop(open: boolean): void {
       return item;
     }),
   );
-  if (shopHint) shopHint.textContent = '↑↓ ROW · E BUY OR EQUIP · WALK AWAY TO CLOSE';
+  if (shopHint) shopHint.textContent = '↑↓/W-S ROW · E BUY OR EQUIP · WALK AWAY TO CLOSE';
 }
 
 /** Buy the selected row (when it has a price) or equip it (when it is owned). */
@@ -1145,6 +1146,40 @@ function equipSkin(id: string): void {
   audio.ui();
   renderShop(true);
 }
+
+/**
+ * Another tab wrote the shared profile: follow it without a reload, so a scrap
+ * purchase, a new pose or a skin shows up in both tabs.
+ */
+function syncProfileFromStorage(): void {
+  wins = readWins();
+  kills = readKills();
+  scrap = readScrap();
+  ownedPoses = readOwnedPoses();
+  ownedSkins = readOwnedSkins();
+  const storedLoadout = readLoadout();
+  if (storedLoadout) armouryLoadout = storedLoadout;
+  const storedPose = poseById(readPose() ?? DEFAULT_POSE);
+  if (storedPose.id !== pose.id && poseOwned(storedPose, kills, ownedPoses)) {
+    pose = storedPose;
+    hubView.setPose(pose.id);
+    transport?.setPose(pose.id);
+  }
+  const storedSkin = skinById(readSkin()).id;
+  if (storedSkin !== skinId) {
+    skinId = storedSkin;
+    hubView.setPalette(paletteForStyle(skinId, 0));
+    transport?.setSkin?.(skinId);
+  }
+  renderPoses();
+  renderScrap();
+  if (armouryPanel && !armouryPanel.classList.contains('hidden')) renderArmoury(true);
+  if (shopPanel && !shopPanel.classList.contains('hidden')) renderShop(true);
+}
+
+window.addEventListener('storage', (event) => {
+  if (event.key === null || event.key.startsWith('neon-sandbox.')) syncProfileFromStorage();
+});
 
 // Station keys: arrows move the row, 1-4 chooses the armoury slot, E/Enter acts.
 window.addEventListener('keydown', (event) => {

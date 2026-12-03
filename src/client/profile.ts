@@ -12,20 +12,29 @@ const BOUGHT_POSES_KEY = 'neon-sandbox.poses.bought';
 const OWNED_SKINS_KEY = 'neon-sandbox.skins.owned';
 const SKIN_KEY = 'neon-sandbox.skin';
 const LOADOUT_KEY = 'neon-sandbox.loadout';
-let cached: number | null = null;
-let cachedKills: number | null = null;
-let cachedScrap: number | null = null;
+/**
+ * Storage is the single owner across tabs, so nothing is cached: another tab's
+ * purchase has to be visible the next time this one reads. The memory copies are
+ * only a fallback for a browser that refuses storage at all, so a shop purchase
+ * still grants what it charged for until the tab closes.
+ */
+let storageBroken = false;
+let memoryWins = 0;
+let memoryKills = 0;
+let memoryScrap = 0;
+let memoryPoses: string[] = [];
+let memorySkins: string[] = [];
+let memorySkin = 'standard';
 
 export function readWins(): number {
-  if (cached !== null) return cached;
+  if (storageBroken) return memoryWins;
   try {
     const value = Number.parseInt(localStorage.getItem(WINS_KEY) ?? '', 10);
-    cached = Number.isFinite(value) && value > 0 ? Math.min(value, 9999) : 0;
+    memoryWins = Number.isFinite(value) && value > 0 ? Math.min(value, 9999) : 0;
   } catch {
-    // Private browsing can refuse storage; unlocks then only last the session.
-    cached = 0;
+    storageBroken = true;
   }
-  return cached;
+  return memoryWins;
 }
 
 /**
@@ -45,36 +54,38 @@ export function banksWin(
 /** Bank a won match. Returns the new total, which may open a gun. */
 export function bankWin(): number {
   const next = readWins() + 1;
-  cached = next;
+  memoryWins = next;
   try {
     localStorage.setItem(WINS_KEY, String(next));
   } catch {
     // No storage: the win still counts until the tab closes.
+    storageBroken = true;
   }
   return next;
 }
 
 /** Kills bank the pose ladder, so they live next to the wins. */
 export function readKills(): number {
-  if (cachedKills !== null) return cachedKills;
+  if (storageBroken) return memoryKills;
   try {
     const value = Number.parseInt(localStorage.getItem(KILLS_KEY) ?? '', 10);
-    cachedKills = Number.isFinite(value) && value > 0 ? Math.min(value, 99999) : 0;
+    memoryKills = Number.isFinite(value) && value > 0 ? Math.min(value, 99999) : 0;
   } catch {
-    cachedKills = 0;
+    storageBroken = true;
   }
-  return cachedKills;
+  return memoryKills;
 }
 
 /** Add a match's kills. Returns the new total, which may open a pose. */
 export function bankKills(kills: number): number {
   if (kills <= 0) return readKills();
   const next = Math.min(99999, readKills() + Math.floor(kills));
-  cachedKills = next;
+  memoryKills = next;
   try {
     localStorage.setItem(KILLS_KEY, String(next));
   } catch {
     // No storage: the kills still count until the tab closes.
+    storageBroken = true;
   }
   return next;
 }
@@ -98,39 +109,42 @@ export function writePose(id: string): void {
 
 /** Scrap banked from kills and match wins; spent in the shop. */
 export function readScrap(): number {
-  if (cachedScrap !== null) return cachedScrap;
+  if (storageBroken) return memoryScrap;
   try {
     const value = Number.parseInt(localStorage.getItem(SCRAP_KEY) ?? '', 10);
-    cachedScrap = Number.isFinite(value) && value > 0 ? Math.min(value, 999_999) : 0;
+    memoryScrap = Number.isFinite(value) && value > 0 ? Math.min(value, 999_999) : 0;
   } catch {
-    cachedScrap = 0;
+    storageBroken = true;
   }
-  return cachedScrap;
+  return memoryScrap;
 }
 
 /** Add scrap. Returns the new balance. */
 export function bankScrap(amount: number): number {
   if (amount <= 0) return readScrap();
   const next = Math.min(999_999, readScrap() + Math.floor(amount));
-  cachedScrap = next;
   writeScrap(next);
   return next;
 }
 
-/** Try to spend scrap. Returns false (and changes nothing) when it is short. */
+/**
+ * Try to spend scrap. The balance is read fresh from storage first, so a second
+ * tab cannot spend the same scrap from a stale cache.
+ */
 export function spendScrap(amount: number): boolean {
   const balance = readScrap();
   if (amount < 0 || balance < amount) return false;
-  cachedScrap = balance - amount;
-  writeScrap(cachedScrap);
+  writeScrap(balance - amount);
   return true;
 }
 
 function writeScrap(value: number): void {
+  memoryScrap = value;
   try {
     localStorage.setItem(SCRAP_KEY, String(value));
   } catch {
     // No storage: the balance still holds until the tab closes.
+    storageBroken = true;
   }
 }
 
@@ -148,41 +162,48 @@ function writeIds(key: string, ids: readonly string[]): void {
     localStorage.setItem(key, JSON.stringify([...new Set(ids)]));
   } catch {
     // No storage: ownership still holds until the tab closes.
+    storageBroken = true;
   }
 }
 
 /** Poses bought with scrap. Kills can own one too; the shop merges both. */
 export function readOwnedPoses(): string[] {
-  return readIds(BOUGHT_POSES_KEY);
+  return [...new Set([...readIds(BOUGHT_POSES_KEY), ...memoryPoses])];
 }
 
 export function addOwnedPose(id: string): void {
-  writeIds(BOUGHT_POSES_KEY, [...readOwnedPoses(), id]);
+  if (!memoryPoses.includes(id)) memoryPoses.push(id);
+  writeIds(BOUGHT_POSES_KEY, [...readIds(BOUGHT_POSES_KEY), ...memoryPoses]);
 }
 
 /** Skins bought with scrap; STANDARD is always owned. */
 export function readOwnedSkins(): string[] {
-  return readIds(OWNED_SKINS_KEY);
+  return [...new Set([...readIds(OWNED_SKINS_KEY), ...memorySkins])];
 }
 
 export function addOwnedSkin(id: string): void {
-  writeIds(OWNED_SKINS_KEY, [...readOwnedSkins(), id]);
+  if (!memorySkins.includes(id)) memorySkins.push(id);
+  writeIds(OWNED_SKINS_KEY, [...readIds(OWNED_SKINS_KEY), ...memorySkins]);
 }
 
 /** The equipped skin, or 'standard' on a first visit. */
 export function readSkin(): string {
+  if (storageBroken) return memorySkin;
   try {
-    return localStorage.getItem(SKIN_KEY) ?? 'standard';
+    return localStorage.getItem(SKIN_KEY) ?? memorySkin;
   } catch {
-    return 'standard';
+    storageBroken = true;
+    return memorySkin;
   }
 }
 
 export function writeSkin(id: string): void {
+  memorySkin = id;
   try {
     localStorage.setItem(SKIN_KEY, id);
   } catch {
     // No storage: the skin still holds for this visit.
+    storageBroken = true;
   }
 }
 

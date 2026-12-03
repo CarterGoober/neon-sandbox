@@ -44,7 +44,14 @@ import { MOVE, stepMovement } from '../src/shared/movement';
 import { CHIP_CELLS, CHIP_RADIUS, Destruction } from '../src/shared/destruction';
 import { GUN_LADDER, isUnlocked, nextGun, nextUnlock } from '../src/shared/unlocks';
 import { PLAYER_LOADOUT, WEAPONS } from '../src/shared/weapons';
-import { banksWin } from '../src/client/profile';
+import {
+  addOwnedPose,
+  bankScrap,
+  banksWin,
+  readOwnedPoses,
+  readScrap,
+  spendScrap,
+} from '../src/client/profile';
 import { ARMOURY, armouryAt, armouryBoard } from '../src/shared/armoury';
 import { QUEUE_STATIONS } from '../src/shared/stations';
 import type { Arena } from '../src/shared/arena';
@@ -1707,6 +1714,65 @@ function input(partial: Partial<InputFrame>): InputFrame {
       clear(ARMOURY.rack.x, ARMOURY.pos.z, ARMOURY.rack.height) &&
       clear(SHOP.rack.x, SHOP.pos.z, SHOP.rack.height),
     'armoury and shop stands and racks are outside every solid',
+  );
+}
+
+// --- Browser profile: one shared balance across tabs, nothing lost to a blocked store ---
+{
+  const store = new Map<string, string>();
+  const fake = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => store.set(key, String(value)),
+    removeItem: (key: string) => store.delete(key),
+    clear: () => store.clear(),
+    key: () => null,
+    length: 0,
+  } as Storage;
+  (globalThis as unknown as { localStorage: Storage }).localStorage = fake;
+  store.set('neon-sandbox.scrap', '200');
+  check(
+    'scrap is read from storage instead of a stale tab cache',
+    readScrap() === 200,
+    `balance ${readScrap()}`,
+  );
+  const firstSpend = spendScrap(120);
+  const secondSpend = spendScrap(120);
+  check(
+    'a second 120-scrap buy cannot spend the same balance twice',
+    firstSpend && !secondSpend && readScrap() === 80,
+    `first ${firstSpend}, second ${secondSpend}, balance ${readScrap()}`,
+  );
+  addOwnedPose('flex');
+  const owned = readOwnedPoses();
+  check(
+    'a bought pose is owned once, with no duplicate entry',
+    owned.includes('flex') && owned.filter((id) => id === 'flex').length === 1,
+    owned.join(', ') || 'nothing owned',
+  );
+
+  // A browser that refuses storage must still grant what it charges for; the
+  // memory copy is the only thing left to keep the session honest.
+  const blocked = {
+    getItem: () => {
+      throw new Error('blocked');
+    },
+    setItem: () => {
+      throw new Error('blocked');
+    },
+    removeItem: () => undefined,
+    clear: () => undefined,
+    key: () => null,
+    length: 0,
+  } as Storage;
+  (globalThis as unknown as { localStorage: Storage }).localStorage = blocked;
+  bankScrap(50);
+  addOwnedPose('salute');
+  const charged = readScrap();
+  const kept = spendScrap(50);
+  check(
+    'with storage blocked a purchase keeps the item and the balance it charged',
+    charged === 130 && kept && readScrap() === 80 && readOwnedPoses().includes('salute'),
+    `balance ${charged} -> ${readScrap()}, salute owned ${readOwnedPoses().includes('salute')}`,
   );
 }
 
