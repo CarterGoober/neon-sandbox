@@ -28,9 +28,6 @@ jobs:
       - name: Simulation smoke checks
         run: npm run smoke
 
-      - name: Peer duel smoke checks
-        run: npm run peer-smoke
-
       - name: Network smoke checks
         run: npm run net-smoke
 

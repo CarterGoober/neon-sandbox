@@ -81,6 +81,8 @@ interface TestClient {
   lobby: LobbyPlayer[] | null;
   /** Last shared-lobby snapshot, which is where name tags and skins come from. */
   warmup: Snapshot | null;
+  /** The warmup id message, which tells a reconnecting socket which body is its own. */
+  warmupId: string | null;
   seq: number;
   /** Dead cells as sent with a resume snapshot, if one has arrived. */
   destroyed: number[] | null;
@@ -111,6 +113,7 @@ function connect(
       errors: [],
       lobby: null,
       warmup: null,
+      warmupId: null,
       seq: 0,
       destroyed: null,
     };
@@ -167,6 +170,9 @@ function connect(
           break;
         case 'lobby':
           client.lobby = message.players;
+          break;
+        case 'warmup':
+          client.warmupId = message.playerId;
           break;
         case 'warmupSnapshot':
           client.warmup = message.snapshot;
@@ -353,16 +359,28 @@ try {
       (watcherA.lobby ?? []).map((p) => p.name).join(', ') || 'no roster',
     );
 
-    send(watcherB, { t: 'name', name: ' \t  ' });
-    const blank = await until(() => watcherA.lobby?.some((p) => p.name === 'PLAYER') === true, 3000);
-    check('a blank rename falls back to PLAYER', blank, 'roster shows PLAYER');
-
     // The shared lobby body is what other clients read the name tag from.
     const bodyNamed = await until(
-      () => watcherA.warmup?.players.some((p) => p.name === 'RENAMED') === true,
+      () =>
+        watcherA.warmup?.players.some((p) => p.id === watcherB.playerId && p.name === 'RENAMED') ===
+        true,
       3000,
     );
     check('a rename reaches the shared lobby body', bodyNamed, 'warmup body renamed');
+
+    send(watcherB, { t: 'name', name: ' \t  ' });
+    const blank = await until(() => watcherA.lobby?.some((p) => p.name === 'PLAYER') === true, 3000);
+    const bodyBlank = await until(
+      () =>
+        watcherA.warmup?.players.some((p) => p.id === watcherB.playerId && p.name === 'PLAYER') ===
+        true,
+      3000,
+    );
+    check(
+      'a blank rename falls back to PLAYER on the roster and the body',
+      blank && bodyBlank,
+      `roster ${blank}, body ${bodyBlank}`,
+    );
 
     send(watcherA, { t: 'skin', styleId: 'plasma' });
     await wait(250);
@@ -380,6 +398,41 @@ try {
     );
     check('a catalogue skin reaches the lobby snapshot', painted, 'styleId gold');
 
+    // A queue message can also carry a fresh name (the client may have typed
+    // while the socket was still dialling); the body must follow the roster.
+    const queued = await connect(server.port, 'QUEUER', undefined, undefined, { queue: false });
+    send(queued, { t: 'queue', name: 'QUEUED' });
+    const bodyRenamed = await until(
+      () => queued.warmup?.players.some((p) => p.id === queued.playerId && p.name === 'QUEUED') === true,
+      3000,
+    );
+    check(
+      'a queue-time rename reaches the shared body and the roster',
+      bodyRenamed &&
+        queued.lobby?.find((p) => p.id === queued.playerId)?.status === 'searching',
+      `body ${queued.warmup?.players.find((p) => p.id === queued.playerId)?.name ?? '?'}, ` +
+        `status ${queued.lobby?.find((p) => p.id === queued.playerId)?.status ?? '?'}`,
+    );
+    queued.ws.close();
+
+    // Refreshing or opening a second tab with the same token takes the session
+    // over: it must get its body id back and pick up the name it just sent.
+    const resumed = await connect(server.port, 'TAKEN', watcherA.token ?? undefined, undefined, {
+      queue: false,
+    });
+    const takenOver = await until(
+      () =>
+        resumed.warmupId === resumed.playerId &&
+        resumed.warmup?.players.some((p) => p.id === resumed.playerId && p.name === 'TAKEN') === true,
+      3000,
+    );
+    check(
+      'a token takeover restores the warmup id and the new name',
+      takenOver,
+      `warmup ${resumed.warmupId ?? 'none'}, ` +
+        `body ${resumed.warmup?.players.find((p) => p.id === resumed.playerId)?.name ?? '?'}`,
+    );
+    resumed.ws.close();
     watcherA.ws.close();
     watcherB.ws.close();
     await wait(200);

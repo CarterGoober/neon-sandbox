@@ -586,6 +586,8 @@ export function startServer(
           // The page may have opened the socket on load to resume, then the
           // player typed a callsign before queueing.
           session.name = cleanName(message.name ?? session.name);
+          // The roster and the shared body must not disagree about who is who.
+          if (!session.room) warmup.setName(session.playerId, session.name);
           const format = cleanFormat(message.format);
           // Switching format mid-wait must not leave a 1v1 entry asking for 2v2:
           // drop out first, then join again under the new format.

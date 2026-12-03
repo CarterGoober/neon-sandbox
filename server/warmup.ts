@@ -46,7 +46,16 @@ export class Warmup {
    */
   add(peer: WarmupPeer): void {
     if (this.peers.has(peer.playerId)) {
+      // A resumed session replaces its socket: the body is already standing
+      // there, so carry the fresh name, pose and skin onto it instead of leaving
+      // the old ones behind. The new socket also needs the warmup message, or it
+      // never learns which body is its own.
       this.peers.set(peer.playerId, peer);
+      this.match.setName(peer.playerId, peer.name);
+      this.match.setPose(peer.playerId, peer.pose);
+      this.match.setStyle(peer.playerId, peer.styleId ?? 'standard');
+      peer.send({ t: 'warmup', playerId: peer.playerId });
+      this.sendSnapshot(peer);
       return;
     }
     if (this.peers.size >= MAX_WALKERS) return;

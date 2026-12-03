@@ -13,7 +13,7 @@ best of three rounds, with one life per round and a camera that stays with your
 body before spectating.**
 Three more guns unlock as you win duels - 3, 8 and 15 wins, banked in your
 browser - and the armoury in the hub lists the ladder and lets you put any owned
-gun in any of the four slots. Scrap pays out for kills and won duels and buys
+gun in either gun slot. Scrap pays out for kills and won duels and buys
 poses and colour skins at the shop across the hall. Accounts and cross-device
 persistence are still ahead; see the roadmap at the end.
 
@@ -48,8 +48,8 @@ shared world: stand on the 1V1 or 2V2 pad by either home spawn and press **E** t
 queue and ready up in one press, and you keep walking while the search runs. The
 walk-around lobby has two stations: the armoury on the west wall and the shop on
 the east wall, both a short walk from spawn. Walking into range opens the board;
-arrows pick a row, `1`-`4` pick an armoury slot, and `E` or Enter buys, equips or
-assigns. Names you type in the lobby are sent to the server, so the online list
+arrows (or W/S while paused) pick a row, `1`-`2` pick a gun slot - slots 3 and 4
+stay the blade and medkit - and `E` or Enter buys, equips or assigns. Names you type in the lobby are sent to the server, so the online list
 and the floating tags over every other player show the real callsign, and the
 skins you own are painted on your body for everyone. **PRACTICE VS BOTS** starts
 the offline match with the same simulation run in the tab. The **1V1 / 2V2**
@@ -337,11 +337,11 @@ machine rather than the callsign.
   and a half metres up the wall from the `z = 18.5` spawn; the shop mirrors it on
   the east wall at `(20.9, 10)`. Both boards open by themselves when the body is
   within 2.6 m, clear of the queue pads and the step block.
-- **Using a board.** Up/Down or W/S move the highlighted row, `1`-`4` pick the
-  armoury slot, and `E` or Enter acts. The armoury puts any owned gun in any slot
-  (swapping if that gun is already in another one) and shows what each locked gun
-  still costs in wins. The shop buys or equips the selected row. Rows are also
-  clickable when the pointer is unlocked.
+- **Using a board.** Up/Down - or W/S when the pointer is free - move the
+  highlighted row, `1`-`2` pick a gun slot, and `E` or Enter acts. The armoury
+  swaps any owned gun into either gun slot (slots 3 and 4 stay the blade and
+  medkit) and shows what each locked gun still costs in wins. The shop buys or
+  equips the selected row. Rows are also clickable when the pointer is unlocked.
 - **Poses.** READY is free; CROSSED, SALUTE and FLEX cost 120, 300 and 650 scrap.
   A kill count that already passed a pose's old threshold (5, 15 and 30 kills)
   still owns it, so nothing earned is taken away. Buying equips it, and the pose

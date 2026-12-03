@@ -487,10 +487,11 @@ const HUB_IDLE = idlePlayer('hub', 'YOU', hubPad.pos, hubPad.yaw);
 
 /**
  * Everyone else in the lobby is in the same shared warmup world, so their
- * bodies come from its snapshots. Three are drawn, translucent and unarmed, so
- * the hub still reads as your own spawn.
+ * bodies come from its snapshots. The eight hub spawn slots are drawn,
+ * translucent and unarmed, so the hub still reads as your own spawn while every
+ * other player in a normal lobby has a body to carry a name tag.
  */
-const GHOST_LIMIT = 3;
+const GHOST_LIMIT = 8;
 const hubBodies = new Map<string, CharacterView>();
 /** Skin each lobby ghost is currently painted in. */
 const hubStyles = new Map<string, string>();
@@ -513,7 +514,12 @@ function syncHubBodies(states: PlayerState[], selfId: string, dt: number): void 
     }
     if (typeof state.pose === 'string') body.setPose(state.pose);
     body.setName(state.name, palette.accent);
-    body.setTagOpacity(1);
+    // The same fade as a match: readable up close, gone past 30 m.
+    const reach = Math.hypot(
+      state.pos.x - view.camera.position.x,
+      state.pos.z - view.camera.position.z,
+    );
+    body.setTagOpacity(clamp(1 - (reach - 12) / 18, 0, 1));
     body.update(state, dt);
   }
   for (const [id, body] of hubBodies) {
@@ -998,7 +1004,7 @@ function renderArmoury(open: boolean): void {
     }),
   );
   if (armouryHint) {
-    armouryHint.textContent = `LOADOUT ${loadoutLine()} · ↑↓ ROW · 1-4 SLOT · E EQUIP · WALK AWAY TO CLOSE`;
+    armouryHint.textContent = `LOADOUT ${loadoutLine()} · ↑↓/W-S ROW · 1-2 GUN SLOT · 3 BLADE · 4 MEDKIT · E EQUIP`;
   }
 }
 
@@ -1039,14 +1045,22 @@ function equipSelectedGun(): void {
 }
 
 /** Everything the shop sells, priced against this tab's kills and purchases. */
+let shopRowsKey = '';
+let shopRowsCache: ShopRow[] = [];
 function currentShopRows(): ShopRow[] {
-  return shopStock({
+  // Called every frame while the wall is up, so only rebuild when a price,
+  // balance or ownership actually changes.
+  const key = [scrap, kills, pose.id, skinId, ownedPoses.join(','), ownedSkins.join(',')].join('|');
+  if (key === shopRowsKey) return shopRowsCache;
+  shopRowsKey = key;
+  shopRowsCache = shopStock({
     kills,
     ownedPoses,
     ownedSkins,
     equippedPose: pose.id,
     equippedSkin: skinId,
   });
+  return shopRowsCache;
 }
 
 function renderScrap(): void {
@@ -1142,9 +1156,13 @@ window.addEventListener('keydown', (event) => {
   }
   const atShop = shopPanel !== null && !shopPanel.classList.contains('hidden');
   const atArmoury = armouryPanel !== null && !armouryPanel.classList.contains('hidden');
-  if (event.code === 'ArrowUp' || event.code === 'ArrowDown') {
+  // W/S walk while the pointer is locked; when the panel is being used with a
+  // free pointer they are row keys too, which is the promised W/S control.
+  const up = event.code === 'ArrowUp' || (!input.isLocked && event.code === 'KeyW');
+  const down = event.code === 'ArrowDown' || (!input.isLocked && event.code === 'KeyS');
+  if (up || down) {
     event.preventDefault();
-    const delta = event.code === 'ArrowUp' ? -1 : 1;
+    const delta = up ? -1 : 1;
     if (atShop) {
       const count = currentShopRows().length;
       shopIndex = (shopIndex + delta + count) % count;
@@ -1161,6 +1179,13 @@ window.addEventListener('keydown', (event) => {
     const slot = Number.parseInt(event.code.slice(5), 10) - 1;
     if (slot >= 0 && slot < armouryLoadout.length) {
       event.preventDefault();
+      // Slots 3 and 4 are the blade and the medkit for a whole match; the
+      // armoury picks which gun goes in either gun slot, and says so rather
+      // than letting a gun be dropped somewhere the match would refuse.
+      if (slot > 1) {
+        setStatus(`SLOT ${slot + 1} IS FIXED · GUNS GO IN 1-2`);
+        return;
+      }
       armourySlot = slot;
       renderArmoury(true);
       audio.ui();
