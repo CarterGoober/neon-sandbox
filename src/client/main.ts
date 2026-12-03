@@ -984,7 +984,11 @@ function stationPanelOpen(): boolean {
 function renderArmoury(open: boolean): void {
   show(armouryPanel, open);
   armouryPanel?.classList.toggle('live', open && !input.isLocked);
-  if (!open) return;
+  if (!open) {
+    // The board owns its last-action line, so every close path clears it too.
+    if (armouryStatus) armouryStatus.textContent = '';
+    return;
+  }
   const board = armouryBoard(wins);
   if (armouryHead) {
     const slotName = getWeapon(armouryLoadout[armourySlot] ?? '')?.name ?? '—';
@@ -1086,7 +1090,11 @@ function renderScrap(): void {
 function renderShop(open: boolean): void {
   show(shopPanel, open);
   shopPanel?.classList.toggle('live', open && !input.isLocked);
-  if (!open) return;
+  if (!open) {
+    // Same owner rule as the armoury: closing the board clears its feedback.
+    if (shopStatus) shopStatus.textContent = '';
+    return;
+  }
   const rows = currentShopRows();
   if (shopHead) shopHead.textContent = `${scrap} SCRAP · ${kills} ${kills === 1 ? 'KILL' : 'KILLS'}`;
   if (!shopRows) return;
@@ -1582,13 +1590,11 @@ function frame(nowMs: number): void {
   const atArmoury = atStation && armouryAt(local.pos);
   if (atArmoury !== lastArmoury) {
     lastArmoury = atArmoury;
-    if (!atArmoury && armouryStatus) armouryStatus.textContent = '';
     renderArmoury(atArmoury);
   }
   const atShop = atStation && shopAt(local.pos);
   if (atShop !== lastShop) {
     lastShop = atShop;
-    if (!atShop && shopStatus) shopStatus.textContent = '';
     renderShop(atShop);
   }
   // Leaving the hub closes both boards; nothing should hang over a duel.
