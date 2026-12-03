@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <!-- Optional absolute match-server origin for a split deployment, e.g. a tunnel. Empty means same origin. -->
+    <meta name="game-server" content="" />
+    <!-- Relay candidates, tried all at once: schools drop the brokers' odd ports, so
+         keep several. The bridge on the game machine listens on every one of them. -->
+    <meta
+      name="game-mqtt"
+      content="wss://broker.hivemq.com:8884/mqtt, wss://broker.connectmq.com:8084/mqtt, wss://broker.emqx.io:8084/mqtt, wss://test.mosquitto.org:8081"
+    />
+    <meta name="game-room" content="neon-school-9f4c2a7d" />
+    <!-- Preferred relay: a Supabase project, because school filters let sockets
+         out only on port 443. The key is the publishable (anon) one, which is
+         meant to ship in the page; row access is protected by RLS, and these
+         channels carry only game traffic. -->
+    <meta name="game-supabase" content="https://qqkdalnzqmqqfiuolzot.supabase.co" />
+    <meta name="game-supabase-key" content="sb_publishable_z25qm6631MhT8VsGxBtRiw_D8bn12ry" />
+    <title>Neon Sandbox</title>
+    <link rel="icon" href="data:," />
+    <meta name="description" content="Neon Sandbox - a fast third-person arena shooter in a bright voxel sandbox." />
+    <script type="module" crossorigin src="./assets/index-CMqNsO0D.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DTevtsz0.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+
+      <div id="station-prompt" class="hidden"></div>
+
+      <div id="armoury" class="hidden" role="dialog" aria-modal="false" aria-label="Armoury">
+        <p class="tag">ARMOURY</p>
+        <p id="armoury-head"></p>
+        <ul id="armoury-rows"></ul>
+        <p class="panel-status" id="armoury-status"></p>
+        <p class="panel-hint" id="armoury-hint"></p>
+      </div>
+
+      <div id="shop" class="hidden" role="dialog" aria-modal="false" aria-label="Shop">
+        <p class="tag">SHOP</p>
+        <p id="shop-head"></p>
+        <ul id="shop-rows"></ul>
+        <p class="panel-status" id="shop-status"></p>
+        <p class="panel-note" id="shop-note"></p>
+        <p class="panel-hint" id="shop-hint"></p>
+      </div>
+
+      <div id="hud">
+        <div id="topbar">
+          <span class="team red">RED <b id="score-red">0</b></span>
+          <span class="mode" id="mode-label">ONLINE</span>
+          <span class="round" id="round-label">ROUND 1</span>
+          <span class="team cyan"><b id="score-cyan">0</b> CYAN</span>
+        </div>
+
+        <div id="vitals">
+          <div class="row">
+            <span class="caption">VITALS</span>
+            <span id="health-value">100</span>
+          </div>
+          <div class="bar"><div id="health-fill"></div></div>
+          <div id="regen-hint">REGEN</div>
+        </div>
+
+        <div id="crosshair">
+          <div class="ch h"></div>
+          <div class="ch v"></div>
+          <div id="hitmarker">
+            <i></i><i></i><i></i><i></i>
+          </div>
+        </div>
+
+        <div id="scope">
+          <div class="lens"></div>
+          <div class="reticle">
+            <i class="hl"></i><i class="hr"></i><i class="vt"></i><i class="vb"></i>
+            <div class="dot"></div>
+          </div>
+          <div class="zoom" id="scope-zoom">2.0&times;</div>
+          <div class="tag">BODY CAM <b>REC</b></div>
+        </div>
+
+        <div id="slide-meter">
+          <div class="track"><div id="slide-fill"></div></div>
+          <span>SLIDE</span>
+        </div>
+
+        <div id="inventory"></div>
+
+        <div id="killfeed"></div>
+
+        <div id="respawn" class="hidden">
+          <div class="sub" id="respawn-status">BURIED</div>
+        </div>
+
+        <div id="countdown" class="hidden"></div>
+
+        <div id="loadout" class="hidden"></div>
+
+        <div id="round-banner" class="hidden">
+          <div class="big" id="round-banner-title">ROUND 1</div>
+          <div class="sub" id="round-banner-sub"></div>
+        </div>
+
+        <div id="vignette"></div>
+        <div id="audio-state">SOUND OFF</div>
+        <div id="net-status">OFFLINE</div>
+        <div id="build-tag"></div>
+      </div>
+
+      <div id="start-screen">
+        <div class="panel">
+          <h1>NEON<span>SANDBOX</span></h1>
+          <p class="tag">ONLINE · PRACTICE</p>
+
+          <div id="lobby">
+            <p id="lobby-status">READY</p>
+            <div id="lobby-roster" class="hidden">
+              <p id="lobby-count">0 ONLINE</p>
+              <ul id="lobby-names"></ul>
+            </div>
+            <label class="callsign" for="callsign">
+              CALLSIGN
+              <input id="callsign" maxlength="12" spellcheck="false" autocomplete="off" value="PLAYER" />
+            </label>
+
+            <div id="format" role="group" aria-label="Practice format">
+              <span class="caption">FORMAT</span>
+              <button type="button" data-format="1v1" class="selected" aria-pressed="true">1V1</button>
+              <button type="button" data-format="2v2" aria-pressed="false">2V2</button>
+            </div>
+            <div id="difficulty" role="group" aria-label="Bot difficulty">
+              <span class="caption">BOTS</span>
+              <button type="button" data-difficulty="easy" aria-pressed="false">EASY</button>
+              <button type="button" data-difficulty="medium" class="selected" aria-pressed="true">MEDIUM</button>
+              <button type="button" data-difficulty="hard" aria-pressed="false">HARD</button>
+            </div>
+            <div id="poses" role="group" aria-label="Pose">
+              <span class="caption">POSE</span>
+            </div>
+            <p class="hint" id="scrap-line">SCRAP 0</p>
+            <div class="lobby-actions">
+              <button id="practice" type="button" class="ghost">PRACTICE VS BOTS</button>
+              <button id="quick-match" type="button" class="ghost">SERVER DUEL</button>
+              <button id="walk" type="button" class="ghost">WALK AROUND</button>
+            </div>
+            <div id="queue-cancel-row" class="lobby-actions">
+              <button id="queue-ready" type="button" aria-pressed="false">READY UP</button>
+              <button id="queue-cancel" type="button" class="ghost hidden">CANCEL SEARCH</button>
+            </div>
+            <p class="hint">WALK TO A PAD · PRESS <b>E</b> TO QUEUE</p>
+          </div>
+
+          <ul class="controls">
+            <li><b>WASD</b> move</li>
+            <li><b>SHIFT</b> sprint</li>
+            <li><b>C</b> / <b>CTRL</b> / <b>MMB</b> slide · <b>SHIFT</b> twice</li>
+            <li><b>SPACE</b> jump</li>
+            <li><b>MOUSE</b> aim &middot; <b>RMB</b> scope &middot; <b>LMB</b> fire</li>
+            <li><b>R</b> reload</li>
+            <li><b>1-4</b> weapon slots · <b>1-4</b> again between rounds to swap guns</li>
+            <li><b>E</b> queue at a pad · use the station you are at</li>
+            <li><b>↑↓</b> station row · <b>1-4</b> armoury slot · <b>E/ENTER</b> buy or equip</li>
+            <li><b>M</b> mute audio</li>
+          </ul>
+
+          <button id="play-button" type="button" class="hidden">DROP IN</button>
+          <p class="hint">Esc releases the mouse. An online duel keeps running while you are paused.</p>
+        </div>
+      </div>
+
+      <div id="result" class="hidden">
+        <div class="panel">
+          <p class="tag">DUEL COMPLETE</p>
+          <h2 id="result-title">VICTORY</h2>
+          <p id="result-score">15 — 9</p>
+          <p id="result-unlock"></p>
+          <button id="result-exit" type="button">BACK TO LOBBY</button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
