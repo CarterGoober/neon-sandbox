@@ -2,6 +2,10 @@ name: Publish school build
 
 on:
   workflow_dispatch:
+    inputs:
+      bundle_url:
+        description: HTTPS URL of pages-bundle.tar.gz (built static client)
+        required: true
 
 permissions:
   contents: write
@@ -12,8 +16,9 @@ jobs:
     steps:
       - name: Fetch built site
         run: |
+          set -euo pipefail
           mkdir site
-          curl -fsSL --retry 3 "https://belle-entertaining-rat-flame.trycloudflare.com/pages-bundle.tar.gz" -o site.tgz
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors --max-time 900 "${{ inputs.bundle_url }}" -o site.tgz
           tar -xzf site.tgz -C site
           test -s site/index.html
       - name: Publish to gh-pages
