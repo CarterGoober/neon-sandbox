@@ -34,6 +34,9 @@ export function paletteForTeam(team: number): TeamPalette {
  * different paint. STANDARD is absent on purpose, so it follows the team colour.
  */
 export const SKIN_PALETTES: Record<string, TeamPalette> = {
+  // The starter skin: plain olive with a bright recruit stripe, deliberately
+  // quieter than the earned skins so it reads as a first purchase.
+  recruit: { base: '#6f7a45', dark: '#3a4124', light: '#b6c48a', accent: 0xd6ff5e, visor: 0x14170e },
   magenta: { base: '#c81f8c', dark: '#700a4c', light: '#ff6ecb', accent: 0xff43c8, visor: 0x140e16 },
   lime: { base: '#5fbf25', dark: '#2f6610', light: '#a6f05a', accent: 0x9bff3c, visor: 0x101408 },
   ice: { base: '#3f8fd8', dark: '#1b4c7c', light: '#8fd2ff', accent: 0x5fc8ff, visor: 0x0c1018 },

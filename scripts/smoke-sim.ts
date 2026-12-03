@@ -28,6 +28,9 @@ import {
   SCRAP_PER_WIN,
   SHOP,
   SKINS,
+  STARTER_SKIN_ID,
+  STARTER_SKIN_PRICE,
+  WELCOME_SCRAP,
   knownSkin,
   poseOwned,
   shopAt,
@@ -48,6 +51,7 @@ import {
   addOwnedPose,
   bankScrap,
   banksWin,
+  claimWelcomeScrap,
   readOwnedPoses,
   readScrap,
   spendScrap,
@@ -1682,6 +1686,13 @@ function input(partial: Partial<InputFrame>): InputFrame {
     `known ${knownSkin('gold')}, invented ${knownSkin('plasma')}`,
   );
   check(
+    'the starter skin is the cheap, marked first buy',
+    row(STARTER_SKIN_ID)?.price === STARTER_SKIN_PRICE &&
+      row(STARTER_SKIN_ID)?.starter === true &&
+      row(STARTER_SKIN_ID)?.detail === `${STARTER_SKIN_PRICE} SCRAP · STARTER`,
+    `${row(STARTER_SKIN_ID)?.detail ?? 'missing'}`,
+  );
+  check(
     'scrap pays per kill and pays a win bonus on top',
     SCRAP_PER_KILL === 10 && SCRAP_PER_WIN === 40,
     `${SCRAP_PER_KILL} a kill, ${SCRAP_PER_WIN} a win`,
@@ -1749,6 +1760,18 @@ function input(partial: Partial<InputFrame>): InputFrame {
     owned.includes('flex') && owned.filter((id) => id === 'flex').length === 1,
     owned.join(', ') || 'nothing owned',
   );
+
+  // The welcome kit is a one-time top-up, paid on the first shop visit.
+  store.set('neon-sandbox.scrap', '0');
+  const welcome = claimWelcomeScrap(WELCOME_SCRAP);
+  const welcomeAgain = claimWelcomeScrap(WELCOME_SCRAP);
+  check(
+    'the welcome kit pays once and covers the starter',
+    welcome === WELCOME_SCRAP && welcomeAgain === 0 && readScrap() === WELCOME_SCRAP,
+    `granted ${welcome}, then ${welcomeAgain}, balance ${readScrap()}`,
+  );
+  store.set('neon-sandbox.scrap', '80');
+  check('the welcome kit does not disturb the rest of the profile', readScrap() === 80, `balance ${readScrap()}`);
 
   // A browser that refuses storage must still grant what it charges for; the
   // memory copy is the only thing left to keep the session honest.

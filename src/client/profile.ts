@@ -12,6 +12,7 @@ const BOUGHT_POSES_KEY = 'neon-sandbox.poses.bought';
 const OWNED_SKINS_KEY = 'neon-sandbox.skins.owned';
 const SKIN_KEY = 'neon-sandbox.skin';
 const LOADOUT_KEY = 'neon-sandbox.loadout';
+const WELCOME_KEY = 'neon-sandbox.welcome';
 /**
  * Storage is the single owner across tabs, so nothing is cached: another tab's
  * purchase has to be visible the next time this one reads. The memory copies are
@@ -22,6 +23,7 @@ let storageBroken = false;
 let memoryWins = 0;
 let memoryKills = 0;
 let memoryScrap = 0;
+let memoryWelcome = false;
 let memoryPoses: string[] = [];
 let memorySkins: string[] = [];
 let memorySkin = 'standard';
@@ -136,6 +138,38 @@ export function spendScrap(amount: number): boolean {
   if (amount < 0 || balance < amount) return false;
   writeScrap(balance - amount);
   return true;
+}
+
+/**
+ * One-time starter scrap, granted when a new profile first reaches the shop so
+ * it can buy the starter skin and learn the loop. Returns the amount added, or
+ * 0 once this profile has had it.
+ */
+export function claimWelcomeScrap(amount: number): number {
+  if (memoryWelcome) return 0;
+  if (storageBroken) {
+    memoryWelcome = true;
+    return bankScrap(amount);
+  }
+  try {
+    if (localStorage.getItem(WELCOME_KEY) === '1') {
+      memoryWelcome = true;
+      return 0;
+    }
+  } catch {
+    storageBroken = true;
+    memoryWelcome = true;
+    return bankScrap(amount);
+  }
+  // The flag is written first so a reload can never pay the kit twice; the
+  // memory copy keeps a blocked store from paying it twice this session.
+  memoryWelcome = true;
+  try {
+    localStorage.setItem(WELCOME_KEY, '1');
+  } catch {
+    storageBroken = true;
+  }
+  return bankScrap(amount);
 }
 
 function writeScrap(value: number): void {

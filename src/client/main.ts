@@ -12,6 +12,8 @@ import { armouryAt, armouryBoard } from '../shared/armoury';
 import {
   SCRAP_PER_KILL,
   SCRAP_PER_WIN,
+  STARTER_SKIN,
+  WELCOME_SCRAP,
   poseOwned,
   posePrice,
   shopAt,
@@ -29,6 +31,7 @@ import {
   bankScrap,
   bankWin,
   banksWin,
+  claimWelcomeScrap,
   readKills,
   readLoadout,
   readOwnedPoses,
@@ -143,6 +146,7 @@ const shopHead = document.getElementById('shop-head');
 const shopRows = document.getElementById('shop-rows');
 const shopHint = document.getElementById('shop-hint');
 const shopStatus = document.getElementById('shop-status');
+const shopNote = document.getElementById('shop-note');
 const scrapLine = document.getElementById('scrap-line');
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('#difficulty button[data-difficulty]'),
@@ -251,6 +255,18 @@ function setStatus(text: string): void {
 function setBoardStatus(panel: 'armoury' | 'shop', text: string): void {
   const line = panel === 'armoury' ? armouryStatus : shopStatus;
   if (line) line.textContent = text;
+}
+
+/**
+ * The shop's teaching line: why the welcome kit is there, what the starter
+ * costs, and how the next scrap is earned. It lives until the board closes.
+ */
+let shopNoteText = '';
+/** The board's one wording for how scrap is earned; practice wins pay nothing. */
+const SCRAP_RATE = `${SCRAP_PER_KILL}/KILL, ${SCRAP_PER_WIN}/DUEL`;
+function setShopNote(text: string): void {
+  shopNoteText = text;
+  if (shopNote) shopNote.textContent = text;
 }
 
 function setNet(text: string): void {
@@ -1087,22 +1103,56 @@ function renderScrap(): void {
 }
 
 /** The shop board: poses and skins, selectable, bought or equipped with E. */
+let welcomeChecked = false;
+
+/**
+ * The welcome kit lands on the first shop visit: enough for the starter skin
+ * with change left, so the first buy itself teaches the loop. A profile that
+ * has already bought something, or can already afford the starter, does not
+ * need the on-ramp.
+ */
+function ensureWelcomeKit(): boolean {
+  if (welcomeChecked) return false;
+  welcomeChecked = true;
+  if (ownedPoses.length > 0 || ownedSkins.length > 0 || scrap >= STARTER_SKIN.price) return false;
+  const added = claimWelcomeScrap(WELCOME_SCRAP);
+  if (added <= 0) return false;
+  scrap = readScrap();
+  renderScrap();
+  setShopNote(`WELCOME KIT +${added} SCRAP · THE ${STARTER_SKIN.name} SKIN COSTS ${STARTER_SKIN.price}`);
+  return true;
+}
+
 function renderShop(open: boolean): void {
   show(shopPanel, open);
   shopPanel?.classList.toggle('live', open && !input.isLocked);
   if (!open) {
     // Same owner rule as the armoury: closing the board clears its feedback.
     if (shopStatus) shopStatus.textContent = '';
+    setShopNote('');
     return;
   }
+  const welcomed = ensureWelcomeKit();
   const rows = currentShopRows();
+  // Point the first visit at the row the kit is for, so E is the whole lesson.
+  if (welcomed) {
+    const starterIndex = rows.findIndex((row) => row.starter);
+    if (starterIndex >= 0) shopIndex = starterIndex;
+  }
   if (shopHead) shopHead.textContent = `${scrap} SCRAP · ${kills} ${kills === 1 ? 'KILL' : 'KILLS'}`;
+  // Before the first purchase the board explains itself; after it, the first
+  // buy has its own lesson. Never overwrite a stronger line already up.
+  if (!shopNoteText && ownedPoses.length === 0 && ownedSkins.length === 0 && scrap >= STARTER_SKIN.price) {
+    setShopNote(`STARTER · ${STARTER_SKIN.name} COSTS ${STARTER_SKIN.price} · SCRAP: ${SCRAP_RATE}`);
+  }
   if (!shopRows) return;
   shopIndex = Math.min(shopIndex, rows.length - 1);
   shopRows.replaceChildren(
     ...rows.map((row, index) => {
       const item = document.createElement('li');
-      item.className = `${row.owned ? 'owned' : 'locked'}${index === shopIndex ? ' selected' : ''}`;
+      item.className = `${row.owned ? 'owned' : 'locked'}${index === shopIndex ? ' selected' : ''}${
+        row.starter && !row.owned ? ' starter' : ''
+      }`;
       item.dataset.kind = row.kind;
       const name = document.createElement('span');
       name.className = 'name';
@@ -1139,6 +1189,7 @@ function buyOrEquipShop(): void {
       setBoardStatus('shop', `NEED ${short} MORE SCRAP · ${row.name} COSTS ${row.price}`);
       return;
     }
+    const firstBuy = ownedPoses.length === 0 && ownedSkins.length === 0;
     if (!spendScrap(row.price)) return;
     if (row.kind === 'pose') {
       addOwnedPose(row.id);
@@ -1149,6 +1200,9 @@ function buyOrEquipShop(): void {
     }
     scrap = readScrap();
     setBoardStatus('shop', `BOUGHT ${row.name} · ${row.price} SCRAP`);
+    if (firstBuy) {
+      setShopNote(`FIRST BUY · ${row.name} IS YOURS FOR GOOD · EARN SCRAP: ${SCRAP_RATE}`);
+    }
     audio.ui();
   } else {
     setBoardStatus('shop', `EQUIPPED ${row.name}`);

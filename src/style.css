@@ -983,6 +983,19 @@ body.in-hub #hud {
   display: none;
 }
 
+/* The shop's teaching line: the welcome kit, then the first purchase's lesson. */
+.panel-note {
+  margin: 6px 0 0;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  line-height: 1.45;
+  color: #c9a6ff;
+}
+
+.panel-note:empty {
+  display: none;
+}
+
 #armoury .tag,
 #shop .tag {
   margin: 0 0 6px;
@@ -1058,6 +1071,12 @@ body.in-hub #hud {
 #armoury li.locked .price,
 #shop li.locked .price {
   color: var(--red);
+}
+
+/* The one row the welcome kit is for, so a first visit can find it at a glance. */
+#shop li.starter .name,
+#shop li.starter .price {
+  color: #ffd166;
 }
 
 #scrap-line {

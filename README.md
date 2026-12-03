@@ -14,10 +14,13 @@ body before spectating.**
 Three more guns unlock as you win duels - 3, 8 and 15 wins, banked in your
 browser - and the armoury in the hub lists the ladder and lets you put any owned
 gun in either gun slot. Scrap pays out for kills and won duels and buys
-poses and colour skins at the shop across the hall. Accounts and cross-device
-persistence are still ahead; see the roadmap at the end.
+poses and colour skins at the shop across the hall; a profile with no purchases
+and under 40 scrap gets a one-time 50-scrap welcome kit on its first shop visit,
+enough for the 40-scrap RECRUIT starter skin, so the first buy shows the loop
+(the free READY pose and the 5/15/30-kill pose unlocks are unchanged). Accounts
+and cross-device persistence are still ahead; see the roadmap at the end.
 
-**Play it in the browser: <https://roblox-rivals-copy-bylw1c.freebuff.site/>** — the
+**Play it in the browser: <https://neon-sandbox-iy2dj9.freebuff.site/>** — the
 deployed client build. Practice vs bots and the walk-around lobby run entirely in
 your tab; the WebSocket duel needs the match server described under
 [Deploying](#deploying).
@@ -346,8 +349,11 @@ machine rather than the callsign.
   A kill count that already passed a pose's old threshold (5, 15 and 30 kills)
   still owns it, so nothing earned is taken away. Buying equips it, and the pose
   is replicated so other players see it while you stand still.
-- **Skins.** STANDARD is free; MAGENTA, LIME, ICE and GOLD cost 150, 250, 300 and
-  400 scrap. They are palette swaps of the same character, painted on your lobby
+- **Skins.** STANDARD is free; RECRUIT is the 40-scrap starter and the first
+  shop visit of a profile with no purchases and under 40 scrap pays a one-time
+  50-scrap welcome kit, so it can buy RECRUIT with change left. MAGENTA, LIME,
+  ICE and GOLD cost 150, 250, 300 and 400
+  scrap. They are palette swaps of the same character, painted on your lobby
   and match body. The chosen id travels in the hello and in a `skin` message; the
   server checks it against the catalogue, so an invented id never reaches a
   snapshot or another player.
@@ -480,7 +486,7 @@ one live duel over that same port with an authoritative body moving, and a
 
 One Node process serves the built client, the `/ws` socket and `/health`, so any
 host that can keep `npm run server` running behind TLS works. **Only the client is
-hosted today**: <https://roblox-rivals-copy-bylw1c.freebuff.site/> serves the built
+hosted today**: <https://neon-sandbox-iy2dj9.freebuff.site/> serves the built
 `dist/` from Cloudflare as static files, so bot practice works there while `/ws`
 has nothing behind it. The steps below have not been run against a live account.
 

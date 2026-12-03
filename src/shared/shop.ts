@@ -9,6 +9,15 @@ import type { Vec3 } from './types';
 export const SCRAP_PER_KILL = 10;
 export const SCRAP_PER_WIN = 40;
 
+/**
+ * The first thing a new player can buy, and the one-time kit that covers it.
+ * Cheap enough to be the first purchase, with change left over so the balance
+ * visibly moves; the rest of the catalogue keeps its earned-price ladder.
+ */
+export const STARTER_SKIN_PRICE = 40;
+export const STARTER_SKIN_ID = 'recruit';
+export const WELCOME_SCRAP = 50;
+
 /** A character skin: a palette swap, not a new model. */
 export interface Skin {
   id: string;
@@ -17,8 +26,11 @@ export interface Skin {
   price: number;
 }
 
+export const STARTER_SKIN: Skin = { id: STARTER_SKIN_ID, name: 'RECRUIT', price: STARTER_SKIN_PRICE };
+
 export const SKINS: readonly Skin[] = [
   { id: 'standard', name: 'STANDARD', price: 0 },
+  STARTER_SKIN,
   { id: 'magenta', name: 'MAGENTA', price: 150 },
   { id: 'lime', name: 'LIME', price: 250 },
   { id: 'ice', name: 'ICE', price: 300 },
@@ -64,6 +76,8 @@ export interface ShopRow {
   equipped: boolean;
   /** "EQUIPPED", "OWNED", "FREE" or "120 SCRAP". */
   detail: string;
+  /** The cheap first purchase the shop points a new profile at. */
+  starter: boolean;
 }
 
 export interface ShopStockInput {
@@ -94,11 +108,13 @@ export function shopStock(input: ShopStockInput): ShopRow[] {
       owned,
       equipped,
       detail: detail(price, owned, equipped),
+      starter: false,
     };
   });
   const skins = SKINS.map((skin): ShopRow => {
     const owned = skin.price === 0 || input.ownedSkins.includes(skin.id);
     const equipped = owned && input.equippedSkin === skin.id;
+    const starter = skin.id === STARTER_SKIN_ID;
     return {
       id: skin.id,
       kind: 'skin',
@@ -106,7 +122,10 @@ export function shopStock(input: ShopStockInput): ShopRow[] {
       price: skin.price,
       owned,
       equipped,
-      detail: detail(skin.price, owned, equipped),
+      // The wall and the board both say STARTER, so a first visit knows which
+      // row the welcome kit is for without a separate tutorial.
+      detail: starter && !owned ? `${skin.price} SCRAP · STARTER` : detail(skin.price, owned, equipped),
+      starter,
     };
   });
   return [...poses, ...skins];
