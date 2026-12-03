@@ -1,0 +1,25 @@
+name: Publish school build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch built site
+        run: |
+          mkdir site
+          curl -fsSL --retry 3 "https://belle-entertaining-rat-flame.trycloudflare.com/pages-bundle.tar.gz" -o site.tgz
+          tar -xzf site.tgz -C site
+          test -s site/index.html
+      - name: Publish to gh-pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./site
+          publish_branch: gh-pages
+          force_orphan: true
