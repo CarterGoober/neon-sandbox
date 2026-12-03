@@ -138,6 +138,28 @@ export function glowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * A crisp cross for the point a shot landed. White inside a dark outline, so
+ * it reads over the pale sand and over a body; the sprite tints it per hit.
+ */
+export function hitMarkerTexture(): THREE.CanvasTexture {
+  return texture('hitmark', 32, (ctx, s) => {
+    const pad = 5;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(12, 10, 16, 0.92)';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(pad, pad);
+    ctx.lineTo(s - pad, s - pad);
+    ctx.moveTo(s - pad, pad);
+    ctx.lineTo(pad, s - pad);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+  });
+}
+
 export function impactTexture(): THREE.CanvasTexture {
   return texture('impact', 16, (ctx, s) => {
     ctx.fillStyle = 'rgba(0,0,0,0)';

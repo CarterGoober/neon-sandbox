@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../../shared/types';
-import { glowTexture, impactTexture } from './textures';
+import { glowTexture, hitMarkerTexture, impactTexture } from './textures';
 
 interface Tracer {
   line: THREE.Line;
@@ -26,6 +26,13 @@ interface Spark {
   max: number;
 }
 
+interface HitMark {
+  sprite: THREE.Sprite;
+  material: THREE.SpriteMaterial;
+  ttl: number;
+  max: number;
+}
+
 /**
  * All combat feedback is built from pooled, procedurally textured sprites and
  * short-lived dynamic lights. No image or audio files are involved.
@@ -34,8 +41,10 @@ export class Effects {
   private tracers: Tracer[] = [];
   private puffs: Puff[] = [];
   private sparks: Spark[] = [];
+  private marks: HitMark[] = [];
   private glow = glowTexture();
   private impactMap = impactTexture();
+  private hitMarkMap = hitMarkerTexture();
   private flash: THREE.PointLight;
 
   constructor(private scene: THREE.Scene) {
@@ -92,6 +101,27 @@ export class Effects {
     this.hitSpark(at, 0xffc75a, 10);
     this.flash.position.set(at.x, at.y + 0.4, at.z);
     this.flash.intensity = 120;
+  }
+
+  /**
+   * A world-space cross at the point the local player's shot landed. It is
+   * drawn over the body so a hit on a bot or another player reads even when the
+   * target is moving; a kill turns it red.
+   */
+  hitMarker(at: Vec3, killed: boolean): void {
+    const material = new THREE.SpriteMaterial({
+      map: this.hitMarkMap,
+      color: killed ? 0xff2f4d : 0xffffff,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(material);
+    sprite.position.set(at.x, at.y, at.z);
+    sprite.scale.setScalar(0.42);
+    sprite.renderOrder = 20;
+    this.scene.add(sprite);
+    this.marks.push({ sprite, material, ttl: 0.32, max: 0.32 });
   }
 
   /** Neon spray on a player hit, tinted by the victim's team colour. */
@@ -185,6 +215,20 @@ export class Effects {
         this.scene.remove(s.sprite);
         s.material.dispose();
         this.sparks.splice(i, 1);
+      }
+    }
+
+    for (let i = this.marks.length - 1; i >= 0; i--) {
+      const m = this.marks[i];
+      if (!m) continue;
+      m.ttl -= dt;
+      const k = Math.max(0, m.ttl / m.max);
+      m.material.opacity = k;
+      m.sprite.scale.setScalar(0.42 + (1 - k) * 0.18);
+      if (m.ttl <= 0) {
+        this.scene.remove(m.sprite);
+        m.material.dispose();
+        this.marks.splice(i, 1);
       }
     }
 

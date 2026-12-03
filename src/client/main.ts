@@ -1506,6 +1506,7 @@ function handleEvents(events: SimEvent[]): void {
       debris.burst(event.point, event.damage > 20 ? 6 : 3, victim?.team === 0 ? 0xd63a52 : 0x2fbfd6, 3.4);
       if (event.playerId === active.localId) {
         hud.hitmarker(event.killed);
+        effects.hitMarker(event.point, event.killed);
         audio.hit(event.killed);
         shake = Math.min(1, shake + 0.06);
       }
