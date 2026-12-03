@@ -7,10 +7,10 @@ white sandbox arena, hitscan weapons and a slide that actually gets you out of
 trouble. Everything in the game — geometry, textures, models, sounds — is created
 in this repository. Nothing is derived from another game's assets.
 
-**Current state: milestone 2 in progress — online duels on the hosted WebSocket
-server, which seats 1v1 or 2v2, plus bot practice in both formats. Every mode is
-best of three rounds, with one life per round and a camera that stays with your
-body before spectating.**
+**Current state: milestone 2 in progress — 1v1 or 2v2 duels on the match server,
+plus bot practice in both formats, which also runs entirely in your tab. Every
+mode is best of three rounds, with one life per round and a camera that stays
+with your body before spectating.**
 Three more guns unlock as you win duels - 3, 8 and 15 wins, banked in your
 browser - and the armoury in the hub lists the ladder and lets you put any owned
 gun in either gun slot. Scrap pays out for kills and won duels and buys
@@ -379,7 +379,7 @@ slide cooldown blocks immediate re-slide: yes
 slide from a standstill is refused: yes
 ```
 
-`npm run smoke` — 53/53 checks pass, including the round rules, camera placement,
+`npm run smoke` — 116/116 checks pass, including the round rules, camera placement,
 burial schedule and excavation, destruction and rockets, cover, movement,
 difficulty and bot regressions:
 
