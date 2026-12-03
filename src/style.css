@@ -927,7 +927,11 @@ body.in-hub #hud {
   top: 50%;
   right: 28px;
   z-index: 4;
+  /* Border-box and a viewport cap: at phone/narrow-panel widths the board used
+     to overhang the left edge, cutting the item names off. */
+  box-sizing: border-box;
   width: 236px;
+  max-width: calc(100vw - 56px);
   padding: 15px 18px 14px;
   transform: translateY(-50%);
   background: rgba(14, 12, 16, 0.82);
@@ -963,6 +967,19 @@ body.in-hub #hud {
   letter-spacing: 0.12em;
   line-height: 1.5;
   color: rgba(244, 241, 232, 0.5);
+}
+
+/* The result of the last station action, so E feedback is visible while walking. */
+.panel-status {
+  margin: 8px 0 0;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  line-height: 1.45;
+  color: #ffcf70;
+}
+
+.panel-status:empty {
+  display: none;
 }
 
 #armoury .tag,
@@ -1665,5 +1682,23 @@ button.ghost:hover {
 
   .slot-sub {
     font-size: 6px;
+  }
+}
+
+/* On a phone-width screen a side board is too narrow to read: dock the station
+   panels along the bottom instead of squeezing the item names. */
+@media (max-width: 560px) {
+  #armoury,
+  #shop {
+    top: auto;
+    bottom: 12px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+    max-height: 52vh;
+    overflow-y: auto;
+    transform: none;
+    padding: 12px 14px;
   }
 }

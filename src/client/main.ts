@@ -137,10 +137,12 @@ const armouryPanel = document.getElementById('armoury');
 const armouryHead = document.getElementById('armoury-head');
 const armouryRows = document.getElementById('armoury-rows');
 const armouryHint = document.getElementById('armoury-hint');
+const armouryStatus = document.getElementById('armoury-status');
 const shopPanel = document.getElementById('shop');
 const shopHead = document.getElementById('shop-head');
 const shopRows = document.getElementById('shop-rows');
 const shopHint = document.getElementById('shop-hint');
+const shopStatus = document.getElementById('shop-status');
 const scrapLine = document.getElementById('scrap-line');
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('#difficulty button[data-difficulty]'),
@@ -239,6 +241,16 @@ function show(element: HTMLElement | null, visible: boolean): void {
 
 function setStatus(text: string): void {
   if (lobbyStatus) lobbyStatus.textContent = text;
+}
+
+/**
+ * Station feedback belongs on the board itself: the lobby line is hidden behind
+ * the start screen while the player is walking, so "need more scrap" used to
+ * vanish without a trace mid-hub.
+ */
+function setBoardStatus(panel: 'armoury' | 'shop', text: string): void {
+  const line = panel === 'armoury' ? armouryStatus : shopStatus;
+  if (line) line.textContent = text;
 }
 
 function setNet(text: string): void {
@@ -995,13 +1007,16 @@ function renderArmoury(open: boolean): void {
       item.addEventListener('click', (event) => {
         event.stopPropagation();
         armouryIndex = index;
+        // Repaint before acting: a locked or already-equipped row returns without
+        // re-rendering, and the highlight used to stay on the previous row.
+        renderArmoury(true);
         equipSelectedGun();
       });
       return item;
     }),
   );
   if (armouryHint) {
-    armouryHint.textContent = `LOADOUT ${loadoutLine()} · ↑↓/W-S ROW · 1-2 GUN SLOT · E EQUIP · WALK AWAY TO CLOSE`;
+    armouryHint.textContent = `LOADOUT ${loadoutLine()} · ↑↓ ROW · 1-2 GUN SLOT · E EQUIP · WALK AWAY TO CLOSE`;
   }
 }
 
@@ -1014,15 +1029,15 @@ function equipSelectedGun(): void {
   // is for, so a gun can only take one of the two gun slots.
   const slotKind = getWeapon(armouryLoadout[armourySlot] ?? '')?.slotKind;
   if (slotKind !== 'gun') {
-    setStatus(`SLOT ${armourySlot + 1} IS THE ${slotKind === 'melee' ? 'BLADE' : 'MEDKIT'} SLOT · GUNS GO IN 1-2`);
+    setBoardStatus('armoury', `SLOT ${armourySlot + 1} IS THE ${slotKind === 'melee' ? 'BLADE' : 'MEDKIT'} SLOT · GUNS GO IN 1-2`);
     return;
   }
   if (!row.owned) {
-    setStatus(`${row.name} · ${row.detail} · WINS UNLOCK IT`);
+    setBoardStatus('armoury', `${row.name} · ${row.detail} · WINS UNLOCK IT`);
     return;
   }
   if (armouryLoadout[armourySlot] === row.id) {
-    setStatus(`${row.name} IS ALREADY IN SLOT ${armourySlot + 1}`);
+    setBoardStatus('armoury', `${row.name} IS ALREADY IN SLOT ${armourySlot + 1}`);
     return;
   }
   const next = [...armouryLoadout];
@@ -1036,7 +1051,7 @@ function equipSelectedGun(): void {
   // Applies now if the match is in its count-in or break; otherwise it is the
   // loadout the next match starts with.
   transport?.setLoadout(next);
-  setStatus(`${row.name} → SLOT ${armourySlot + 1}`);
+  setBoardStatus('armoury', `${row.name} → SLOT ${armourySlot + 1}`);
   audio.ui();
   renderArmoury(true);
 }
@@ -1091,12 +1106,15 @@ function renderShop(open: boolean): void {
       item.addEventListener('click', (event) => {
         event.stopPropagation();
         shopIndex = index;
+        // Repaint before acting: an unaffordable row returns without re-rendering,
+        // which left the highlight on whichever row was selected before.
+        renderShop(true);
         buyOrEquipShop();
       });
       return item;
     }),
   );
-  if (shopHint) shopHint.textContent = '↑↓/W-S ROW · E BUY OR EQUIP · WALK AWAY TO CLOSE';
+  if (shopHint) shopHint.textContent = '↑↓ ROW · E BUY OR EQUIP · WALK AWAY TO CLOSE';
 }
 
 /** Buy the selected row (when it has a price) or equip it (when it is owned). */
@@ -1104,13 +1122,13 @@ function buyOrEquipShop(): void {
   const row = currentShopRows()[shopIndex];
   if (!row) return;
   if (row.equipped) {
-    setStatus(`${row.name} IS ALREADY EQUIPPED`);
+    setBoardStatus('shop', `${row.name} IS ALREADY EQUIPPED`);
     return;
   }
   if (!row.owned) {
     const short = row.price - scrap;
     if (short > 0) {
-      setStatus(`NEED ${short} MORE SCRAP · ${row.name} COSTS ${row.price}`);
+      setBoardStatus('shop', `NEED ${short} MORE SCRAP · ${row.name} COSTS ${row.price}`);
       return;
     }
     if (!spendScrap(row.price)) return;
@@ -1122,10 +1140,10 @@ function buyOrEquipShop(): void {
       ownedSkins = readOwnedSkins();
     }
     scrap = readScrap();
-    setStatus(`BOUGHT ${row.name} · ${row.price} SCRAP`);
+    setBoardStatus('shop', `BOUGHT ${row.name} · ${row.price} SCRAP`);
     audio.ui();
   } else {
-    setStatus(`EQUIPPED ${row.name}`);
+    setBoardStatus('shop', `EQUIPPED ${row.name}`);
     audio.ui();
   }
   if (row.kind === 'pose') equipPose(row.id);
@@ -1214,7 +1232,7 @@ window.addEventListener('keydown', (event) => {
       // armoury picks which gun goes in either gun slot, and says so rather
       // than letting a gun be dropped somewhere the match would refuse.
       if (slot > 1) {
-        setStatus(`SLOT ${slot + 1} IS FIXED · GUNS GO IN 1-2`);
+        setBoardStatus('armoury', `SLOT ${slot + 1} IS FIXED · GUNS GO IN 1-2`);
         return;
       }
       armourySlot = slot;
@@ -1564,11 +1582,13 @@ function frame(nowMs: number): void {
   const atArmoury = atStation && armouryAt(local.pos);
   if (atArmoury !== lastArmoury) {
     lastArmoury = atArmoury;
+    if (!atArmoury && armouryStatus) armouryStatus.textContent = '';
     renderArmoury(atArmoury);
   }
   const atShop = atStation && shopAt(local.pos);
   if (atShop !== lastShop) {
     lastShop = atShop;
+    if (!atShop && shopStatus) shopStatus.textContent = '';
     renderShop(atShop);
   }
   // Leaving the hub closes both boards; nothing should hang over a duel.
