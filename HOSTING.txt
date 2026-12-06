@@ -11,6 +11,23 @@ LOG     logs\relay-host.log            (rotates at 2 MB)
 ONE HOST ONLY. Two copies both answering makes the game reconnect in a loop;
 the second one refuses to start and prints which pid to stop.
 
+BETTER START: THE BOOT TASK
+  A Startup shortcut only runs after someone logs in, so an unattended reboot
+  leaves the game offline at the login screen until a human walks up to it.
+  scripts\install-boot-task.ps1 (Run as administrator) replaces that with a
+  scheduled task named "Neon Sandbox Host" that starts at boot as SYSTEM, needs
+  no login, and is verified by the script before it takes over.
+
+  After it is installed, do NOT double-click start-online.cmd: the task's copy
+  and a user copy keep their single-instance locks in different profiles, so
+  they cannot see each other and both would relay. Use the task instead:
+
+    Start-ScheduledTask -TaskName 'Neon Sandbox Host'
+    Stop-ScheduledTask  -TaskName 'Neon Sandbox Host'
+    Get-ScheduledTask   -TaskName 'Neon Sandbox Host'   (State: Ready/Running)
+
+  Both paths write the same logs\relay-host.log, and both serve ::8080.
+
 HOW IT WORKS
   The page at https://cartergoober.github.io/neon-sandbox/ reaches this machine
   through the Supabase project in .relay.env, because school only lets port 443

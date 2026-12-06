@@ -1588,9 +1588,9 @@ function handleEvents(events: SimEvent[]): void {
 let lastFrame = performance.now();
 /**
  * Slow-machine fallback: frame time is input latency here, because input is
- * sampled per tick inside the render frame. If the first seconds average under
- * about 22 fps the render cost is dropped once and stays dropped - climbing
- * back would only make a borderline machine flicker between looks.
+ * sampled per tick inside the render frame. If a few seconds of steady frames
+ * average under about 22 fps the render cost is dropped once and stays dropped
+ * - climbing back would only make a borderline machine flicker between looks.
  */
 const SLOW_FRAME_MS = 45;
 const SLOW_WINDOW_MS = 2_000;
@@ -1599,6 +1599,43 @@ const SLOW_IGNORE_MS = 5_000;
 let slowClock = 0;
 let slowFrames = 0;
 let slowSettled = false;
+/** Uptime the current visible stretch may start averaging from. */
+let slowGraceUntil = SLOW_IGNORE_MS;
+let slowWasHidden = false;
+
+function watchFrame(nowMs: number, frameMs: number): void {
+  if (slowSettled) return;
+  // A hidden tab, a long GC pause or a disk stall is not a slow GPU: drop the
+  // window rather than letting one huge frame condemn the machine.
+  if (document.hidden) {
+    slowWasHidden = true;
+    slowClock = 0;
+    slowFrames = 0;
+    return;
+  }
+  // A tab opened in the background has spent none of its grace while hidden, so
+  // start the clock when it is first visible. Otherwise a shader compile on that
+  // first real paint could seed the average on a machine that is actually fine.
+  if (slowWasHidden) {
+    slowWasHidden = false;
+    slowGraceUntil = nowMs + SLOW_IGNORE_MS;
+  }
+  if (nowMs < slowGraceUntil || frameMs > 250) {
+    slowClock = 0;
+    slowFrames = 0;
+    return;
+  }
+  slowClock += frameMs;
+  slowFrames++;
+  if (slowClock < SLOW_WINDOW_MS) return;
+  const average = slowClock / slowFrames;
+  slowClock = 0;
+  slowFrames = 0;
+  if (average > SLOW_FRAME_MS) {
+    slowSettled = true;
+    lightenGpuLoad(view);
+  }
+}
 let lastInHub: boolean | null = null;
 /** Last pad prompt drawn, so the DOM is only touched when it changes. */
 let lastPrompt: string | null = null;
@@ -1614,28 +1651,7 @@ function frame(nowMs: number): void {
   const dt = Math.min(0.05, frameMs / 1000);
   lastFrame = nowMs;
 
-  if (!slowSettled) {
-    // A hidden tab, a long GC pause or a disk stall is not a slow GPU: drop
-    // the window rather than letting one huge frame condemn the machine. The
-    // opening seconds are ignored outright rather than only at the verdict, so
-    // shader compile and the first paint can never be folded into an average.
-    if (document.hidden || nowMs < SLOW_IGNORE_MS || frameMs > 250) {
-      slowClock = 0;
-      slowFrames = 0;
-    } else {
-      slowClock += frameMs;
-      slowFrames++;
-      if (slowClock >= SLOW_WINDOW_MS) {
-        const average = slowClock / slowFrames;
-        slowClock = 0;
-        slowFrames = 0;
-        if (average > SLOW_FRAME_MS) {
-          slowSettled = true;
-          lightenGpuLoad(view);
-        }
-      }
-    }
-  }
+  watchFrame(nowMs, frameMs);
 
   const active = transport;
   if (active && input.isLocked) {
