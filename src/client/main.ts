@@ -1616,8 +1616,10 @@ function frame(nowMs: number): void {
 
   if (!slowSettled) {
     // A hidden tab, a long GC pause or a disk stall is not a slow GPU: drop
-    // the window rather than letting one huge frame condemn the machine.
-    if (frameMs > 250) {
+    // the window rather than letting one huge frame condemn the machine. The
+    // opening seconds are ignored outright rather than only at the verdict, so
+    // shader compile and the first paint can never be folded into an average.
+    if (document.hidden || nowMs < SLOW_IGNORE_MS || frameMs > 250) {
       slowClock = 0;
       slowFrames = 0;
     } else {
@@ -1627,7 +1629,7 @@ function frame(nowMs: number): void {
         const average = slowClock / slowFrames;
         slowClock = 0;
         slowFrames = 0;
-        if (nowMs >= SLOW_IGNORE_MS && average > SLOW_FRAME_MS) {
+        if (average > SLOW_FRAME_MS) {
           slowSettled = true;
           lightenGpuLoad(view);
         }
