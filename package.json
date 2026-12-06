@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
     "server": "tsx server/index.ts",
+    "bridge": "tsx scripts/mqtt-bridge.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "typecheck": "tsc --noEmit",
@@ -17,9 +18,12 @@
     "difficulty-bench": "tsx scripts/difficulty-bench.ts",
     "smoke": "tsx scripts/smoke-sim.ts",
     "net-smoke": "tsx scripts/net-smoke.ts",
-    "prod-smoke": "tsx scripts/prod-smoke.ts"
+    "prod-smoke": "tsx scripts/prod-smoke.ts",
+    "bridge:supabase": "tsx scripts/supabase-bridge.ts"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "mqtt": "^5.17.0",
     "three": "0.164.0",
     "ws": "^8.18.0"
   },

@@ -11,7 +11,7 @@ import {
   spreadDegFor,
   traceShot,
 } from '../src/shared/combat';
-import { Match } from '../src/shared/match';
+import { LAG_COMP_MS, Match } from '../src/shared/match';
 import {
   BURIAL_PUSH_IN,
   CAMERA_CLEARANCE,
@@ -141,6 +141,58 @@ function input(partial: Partial<InputFrame>): InputFrame {
   check('hitscan registers damage', hits > 0 && damage > 0, `${hits} hits, ${damage} damage at 8 m`);
   check('magazine empties and auto-reloads', reloadStarted, `${totalShots} shots fired, reload started: ${reloadStarted}`);
   check('shooter unharmed by own shots', shooter.health === 100, `shooter health ${shooter.health}`);
+}
+
+// --- Lag compensation is opt-in: practice runs the same Match locally, and a
+// global rewind made every bot-practice shot miss the body on screen ---
+{
+  // Open ground: the crate-and-dais arena would block the test shot and say
+  // nothing about the rewind.
+  const fireAtLiveBody = (lagCompMs: number): boolean => {
+    const arena: Arena = {
+      ...createSandboxArena(),
+      solids: [{ min: { x: -80, y: -2, z: -80 }, max: { x: 80, y: 0, z: 80 } }],
+    };
+    const match = new Match(arena, 31, undefined, lagCompMs);
+    const shooter = match.addPlayer({ id: 'shooter', name: 'SHOOTER', team: 0 });
+    const target = match.addPlayer({ id: 'target', name: 'TARGET', team: 1 });
+    shooter.pos = { x: 0, y: 0, z: 10 };
+    shooter.vel = { x: 0, y: 0, z: 0 };
+    shooter.yaw = 0;
+    target.pos = { x: 0, y: 0, z: 4 };
+    target.vel = { x: 0, y: 0, z: 0 };
+    target.yaw = Math.PI;
+
+    // Fill the history with the target standing at x = 0 ...
+    for (let i = 0; i < 10; i++) {
+      match.setInput('shooter', input({ yaw: 0 }));
+      match.setInput('target', input({ yaw: Math.PI }));
+      match.tick(DT);
+    }
+    // ... then put it somewhere else and aim at where it is now.
+    target.pos = { x: 2, y: 0, z: 4 };
+    target.vel = { x: 0, y: 0, z: 0 };
+    const aim = aimAnglesAt(shooter, { x: target.pos.x, y: target.pos.y + 1.05, z: target.pos.z }, arena);
+    match.drainEvents();
+    match.setInput('shooter', input({ yaw: aim.yaw, pitch: aim.pitch, fire: true }));
+    match.setInput('target', input({ yaw: Math.PI }));
+    match.tick(DT);
+
+    return match
+      .drainEvents()
+      .some((event) => event.type === 'hit' && event.playerId === 'shooter' && event.targetId === 'target');
+  };
+
+  check(
+    'a local shot hits the body on screen, not a rewound one',
+    fireAtLiveBody(0),
+    'practice match, no rewind',
+  );
+  check(
+    'a networked shot is resolved against the rewound body',
+    !fireAtLiveBody(LAG_COMP_MS),
+    `aim at the live body, resolve ${LAG_COMP_MS} ms back`,
+  );
 }
 
 // --- Scenario A2: a kill is counted, and it ends the round ---

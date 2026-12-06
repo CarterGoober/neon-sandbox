@@ -1606,7 +1606,7 @@ function frame(nowMs: number): void {
     handleEvents(active.eventLog());
   }
 
-  const states = active ? active.renderStates(0.07) : [];
+  const states = active ? active.renderStates(0.055) : [];
   const local = active ? (states.find((p) => p.id === active.localId) ?? null) : null;
   // The lobby's warmup gives us a body too, so "in the hub" is about the match,
   // not about having a player: the panel is up while no duel owns us.

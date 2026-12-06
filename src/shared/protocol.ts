@@ -10,7 +10,7 @@ export const PROTOCOL_VERSION = 11;
 
 /** Simulation is fixed at 30 Hz; renders run as fast as the display allows. */
 export const TICK_HZ = 30;
-export const SNAPSHOT_HZ = 20;
+export const SNAPSHOT_HZ = 25;
 
 /** Best-of-three: the first team to take two rounds takes the match. */
 export const ROUNDS_TO_WIN = 2;

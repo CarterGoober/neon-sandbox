@@ -1,0 +1,28 @@
+NEON SANDBOX - HOSTING
+Read this before a school trip.
+
+WHERE   C:\Users\carte\NeonSandbox   (the copy that actually hosts the game)
+START   double-click start-online.cmd
+        after a reboot it starts by itself (Startup shortcut "Neon Sandbox Host")
+STOP    close the "Neon Sandbox host" window
+CHECK   http://127.0.0.1:8080/health   should say {"status":"ok",...}
+LOG     logs\relay-host.log            (rotates at 2 MB)
+
+ONE HOST ONLY. Two copies both answering makes the game reconnect in a loop;
+the second one refuses to start and prints which pid to stop.
+
+HOW IT WORKS
+  The page at https://cartergoober.github.io/neon-sandbox/ reaches this machine
+  through the Supabase project in .relay.env, because school only lets port 443
+  out. The bridge relays each browser to this server, which stays authoritative.
+
+LIMITS OF THE FREE RELAY
+  About 100 messages a second and 2 million a month. That carries 1v1 (roughly
+  85/s) for about 6-7 hours of play a month. 2v2 does not fit. A tunnel on an
+  allowed hostname would lift both limits - see diag.html.
+
+IF SCHOOL SHOWS OFFLINE
+  1. Is this machine on and is /health ok? If not, run start-online.cmd.
+  2. Hard refresh the page: GitHub Pages caches index.html for a few minutes.
+  3. Supabase pauses a free project after about a week idle - open the project
+     dashboard to wake it.

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Neon Sandbox - socket check</title>
+    <style>
+      body { margin: 0; padding: 18px; background: #e9e3d4; color: #121014; font: 13px/1.45 ui-monospace, Consolas, monospace; }
+      h1 { font-size: 17px; letter-spacing: 0.12em; text-transform: uppercase; margin: 0 0 10px; }
+      h2 { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; margin: 14px 0 6px; }
+      #verdict { padding: 10px 12px; background: #fff; border-left: 3px solid #ff2f4d; white-space: pre-wrap; max-width: 46em; }
+      ul { list-style: none; padding: 0; margin: 0; max-width: 46em; }
+      li { display: flex; gap: 8px; padding: 4px 8px; margin-bottom: 2px; background: #fff; border: 1px solid #12101422; border-radius: 2px; font-size: 12px; }
+      li b { width: 4.2em; text-transform: uppercase; }
+      li .url { flex: 1; word-break: break-all; }
+      li .ms { color: #12101488; }
+      li.ok { border-color: #0a8f4a66; } li.ok b { color: #0a8f4a; }
+      li.bad { border-color: #c2182f66; } li.bad b { color: #c2182f; }
+      li.wait b { color: #12101455; }
+    </style>
+  </head>
+  <body>
+    <h1>Socket check</h1>
+    <div id="verdict">running...</div>
+
+    <h2>WebSocket on port 443</h2>
+    <ul id="sockets"></ul>
+
+    <h2>Tunnel hosts over 443 - unlimited if one is open</h2>
+    <ul id="tunnels"></ul>
+
+    <h2>Relay provider domains over 443 - metered</h2>
+    <ul id="hosts"></ul>
+
+    <script>
+      // ntfy.sh is a host this network already loaded, so opening a socket to it
+      // answers the one question that matters: does a WebSocket upgrade on 443
+      // survive the filter? Nothing is sent through it.
+      const socketTargets = [
+        ['wss://ntfy.sh/neon-canary/ws', 'WSS to ntfy.sh (443)'],
+        ['wss://realtime.ably.io/', 'WSS to realtime.ably.io (443)'],
+      ];
+      // A tunnel carries the duel at full rate with no message quota, so it is
+      // worth knowing whether any tunnel hostname survives the filter before
+      // settling for a metered relay.
+      const tunnelTargets = [
+        ['ngrok-free.app', 'ngrok free static domain'],
+        ['ts.net', 'Tailscale funnel hostname'],
+        ['loca.lt', 'localtunnel hostname'],
+        ['duckdns.org', 'DuckDNS home address'],
+        ['trycloudflare.com', 'Cloudflare quick tunnel (blocked before)'],
+      ];
+      const hostTargets = [
+        ['supabase.co', 'Supabase Realtime'],
+        ['ably.io', 'Ably'],
+        ['rest.ably.io', 'Ably websocket host'],
+        ['pusher.com', 'Pusher'],
+        ['pubnub.com', 'PubNub'],
+      ];
+
+      const socketList = document.getElementById('sockets');
+      const tunnelList = document.getElementById('tunnels');
+      const hostList = document.getElementById('hosts');
+      const verdict = document.getElementById('verdict');
+      const socketResults = [];
+      const tunnelResults = [];
+      const hostResults = [];
+
+      function addRow(list, label) {
+        const li = document.createElement('li');
+        li.className = 'wait';
+        li.innerHTML = '<b>…</b><span class="url"></span><span class="ms"></span>';
+        li.querySelector('.url').textContent = label;
+        list.append(li);
+        return li;
+      }
+
+      function socketTest(url, label) {
+        const li = addRow(socketList, label);
+        const started = performance.now();
+        return new Promise((resolve) => {
+          let done = false;
+          const finish = (ok, note) => {
+            if (done) return;
+            done = true;
+            li.className = ok ? 'ok' : 'bad';
+            li.querySelector('b').textContent = ok ? 'ok' : 'blocked';
+            li.querySelector('.ms').textContent = `${Math.round(performance.now() - started)}ms ${note || ''}`;
+            socketResults.push({ url, ok });
+            resolve();
+          };
+          let socket;
+          try {
+            socket = new WebSocket(url);
+          } catch (error) {
+            finish(false, String(error.message || error));
+            return;
+          }
+          const timer = setTimeout(() => { try { socket.close(); } catch {} finish(false, 'timeout'); }, 8000);
+          socket.addEventListener('open', () => { clearTimeout(timer); try { socket.close(); } catch {} finish(true); });
+          socket.addEventListener('error', () => { clearTimeout(timer); finish(false, 'refused'); });
+          socket.addEventListener('close', () => { if (!done) { clearTimeout(timer); finish(false, 'closed'); } });
+        });
+      }
+
+      function hostTest(list, results, host, label) {
+        const li = addRow(list, label || host);
+        const started = performance.now();
+        return fetch(`https://${host}/`, { mode: 'no-cors', cache: 'no-store' })
+          .then(() => {
+            li.className = 'ok';
+            li.querySelector('b').textContent = 'ok';
+            li.querySelector('.ms').textContent = `${Math.round(performance.now() - started)}ms`;
+            results.push({ host, ok: true });
+          })
+          .catch((error) => {
+            li.className = 'bad';
+            li.querySelector('b').textContent = 'blocked';
+            li.querySelector('.ms').textContent = String(error.message || error);
+            results.push({ host, ok: false });
+          });
+      }
+
+      (async () => {
+        await Promise.all(socketTargets.map(([url, label]) => socketTest(url, label)));
+        await Promise.all(tunnelTargets.map(([host, label]) => hostTest(tunnelList, tunnelResults, host, label)));
+        await Promise.all(hostTargets.map(([host, label]) => hostTest(hostList, hostResults, host, label)));
+
+        const anySocket = socketResults.some((r) => r.ok);
+        const openTunnels = tunnelResults.filter((r) => r.ok).map((r) => r.host);
+        const openHosts = hostResults.filter((r) => r.ok).map((r) => r.host);
+        const pickRelay = ['supabase.co', 'ably.io', 'pusher.com', 'pubnub.com'].find((h) => openHosts.includes(h));
+        // ts.net and a bought domain are the two that carry full rate, but only
+        // ngrok and loca.lt can be had in a minute.
+        const pickTunnel = ['ngrok-free.app', 'loca.lt', 'duckdns.org'].find((h) => openTunnels.includes(h));
+
+        const lines = [];
+        lines.push(
+          anySocket
+            ? 'SOCKET ON 443 WORKS - the filter lets WebSockets through on 443.'
+            : 'SOCKET ON 443 IS BLOCKED - even allowed hosts cannot open a socket; only page loads pass.',
+        );
+        lines.push('', 'Tunnels allowed (best: full speed, no quota):\n  ' + (openTunnels.join('\n  ') || 'none'));
+        lines.push('', 'Metered relays allowed:\n  ' + (openHosts.join('\n  ') || 'none'));
+        lines.push('');
+        if (pickTunnel) lines.push(`NEXT STEP: ${pickTunnel} is open - an unlimited tunnel works. Best choice.`);
+        else if (pickRelay) lines.push(`NEXT STEP: no tunnel host, so use a relay on ${pickRelay}.`);
+        else lines.push('NEXT STEP: nothing usable is allowed, so we need a different route.');
+        verdict.textContent = lines.join('\n');
+      })();
+    </script>
+  </body>
+</html>

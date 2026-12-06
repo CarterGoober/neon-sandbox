@@ -1,0 +1,217 @@
+import { spawn } from 'node:child_process';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/**
+ * Keeps the online game up on the machine that hosts it.
+ *
+ * Two processes have to stay alive for a school laptop to reach a duel: the
+ * authoritative server, and - when the page is relayed rather than dialled
+ * directly - the relay bridge. This supervises both: it starts whatever is
+ * missing, restarts anything that exits, and watches /health so a wedged server
+ * is replaced instead of sitting there looking busy.
+ *
+ * Run it with start-online.cmd, or `node scripts/relay-host.mjs`.
+ */
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+// PORT=0 asks the operating system for any free port, which a supervisor cannot
+// then health-check. Play always hosts on 8080, so a stray 0 is ignored.
+const requestedPort = Number(process.env.PORT ?? 8080);
+const port = Number.isFinite(requestedPort) && requestedPort > 0 ? requestedPort : 8080;
+const healthUrl = `http://127.0.0.1:${port}/health`;
+const tsx = join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+const logDir = join(root, 'logs');
+const logFile = join(logDir, 'relay-host.log');
+
+mkdirSync(logDir, { recursive: true });
+
+// This runs for months, so the log cannot grow forever: keep the last run's
+// file, up to a couple of megabytes, and start a new one.
+const MAX_LOG_BYTES = 2 * 1024 * 1024;
+if (existsSync(logFile) && statSync(logFile).size > MAX_LOG_BYTES) {
+  renameSync(logFile, `${logFile}.1`);
+}
+
+// Keep the relay credentials out of the repo and out of this file: a small
+// KEY=VALUE file next to it, loaded before anything starts.
+const relayEnv = join(root, '.relay.env');
+if (existsSync(relayEnv)) {
+  for (const line of readFileSync(relayEnv, 'utf8').split(/\r?\n/)) {
+    const match = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
+    if (match && !process.env[match[1]]) process.env[match[1]] = match[2].replace(/^["']|["']$/g, '');
+  }
+}
+
+// One host, or none. Two supervisors would each answer a page's announcement
+// with a different session id, and the page would treat that as "the bridge
+// restarted" and reconnect - or, worse, sit OFFLINE while /health still says
+// ok because the second one owns the other socket. The lock lives in the user's
+// app data, not next to this file, so a second copy of the project cannot slip
+// past it by living in another folder.
+const stateDir = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'NeonSandbox') : logDir;
+mkdirSync(stateDir, { recursive: true });
+const lockFile = join(stateDir, 'relay-host.pid');
+if (existsSync(lockFile)) {
+  const running = Number(readFileSync(lockFile, 'utf8').trim());
+  let alive = false;
+  if (Number.isInteger(running) && running > 0 && running !== process.pid) {
+    try {
+      process.kill(running, 0);
+      alive = running !== process.pid;
+    } catch {
+      alive = false;
+    }
+  }
+  if (alive) {
+    console.log(`another host is already running (pid ${running}), from another copy of this folder.`);
+    console.log(`Close its window, or stop it with: taskkill /PID ${running}`);
+    process.exit(1);
+  }
+}
+writeFileSync(lockFile, String(process.pid));
+process.on('exit', () => {
+  try {
+    if (readFileSync(lockFile, 'utf8').trim() === String(process.pid)) unlinkSync(lockFile);
+  } catch {
+    // Already gone.
+  }
+});
+
+function log(message) {
+  const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const line = `[${stamp}] ${message}`;
+  console.log(line);
+  try {
+    appendFileSync(logFile, `${line}\n`);
+  } catch {
+    // Logging must never take the host down.
+  }
+}
+
+/** name -> { child, restarts, startedAt, healthy } */
+const jobs = new Map();
+
+function start(name, args) {
+  const job = jobs.get(name) ?? { child: null, restarts: 0, startedAt: 0, healthy: false };
+  const child = spawn(process.execPath, args, { cwd: root, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  job.child = child;
+  job.startedAt = Date.now();
+  job.healthy = false;
+  jobs.set(name, job);
+  log(`${name} started (pid ${child.pid})`);
+
+  const forward = (stream, label) => {
+    let buffer = '';
+    stream.setEncoding('utf8');
+    stream.on('data', (chunk) => {
+      buffer += chunk;
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) if (line.trim()) log(`${label} ${line}`);
+    });
+  };
+  forward(child.stdout, '|');
+  forward(child.stderr, '!');
+
+  child.on('exit', (code, signal) => {
+    if (job.child !== child) return;
+    job.child = null;
+    job.healthy = false;
+    job.restarts++;
+    // A crash loop should back off instead of hammering the machine.
+    const wait = Math.min(30_000, 2_000 * job.restarts);
+    log(`${name} exited (${signal ?? code}); restarting in ${Math.round(wait / 1000)}s`);
+    setTimeout(() => {
+      if (jobs.get(name)?.child === null) start(name, args);
+    }, wait);
+  });
+
+  return job;
+}
+
+const serverArgs = [tsx, 'server/index.ts'];
+const bridgeArgs = [tsx, 'scripts/supabase-bridge.ts'];
+const relayConfigured = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_KEY);
+
+async function health() {
+  try {
+    const response = await fetch(healthUrl, { signal: AbortSignal.timeout(3000) });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+let unhealthyTicks = 0;
+let announced = false;
+
+async function supervise() {
+  const job = jobs.get('server');
+  const up = await health();
+
+  // A server this process did not start: watch it, and only take over when it
+  // stops answering. Checked before the "nothing of ours is running" branch,
+  // or every poll would adopt it again and log about it.
+  if (job?.external) {
+    if (up) return;
+    log('the server that was already running stopped answering; taking over');
+    jobs.delete('server');
+    start('server', serverArgs);
+    return;
+  }
+
+  if (!job?.child) {
+    if (up) {
+      log(`a server is already answering on ${port}, leaving it alone`);
+      jobs.set('server', { child: null, restarts: 0, startedAt: Date.now(), healthy: true, external: true });
+      return;
+    }
+    start('server', serverArgs);
+    return;
+  }
+
+  if (up) {
+    unhealthyTicks = 0;
+    if (!job.healthy) {
+      job.healthy = true;
+      if (!announced) {
+        announced = true;
+        log(`the game is up on port ${port}`);
+      }
+    }
+    return;
+  }
+
+  // Three bad polls in a row (about 30 s) and the process is wedged, not busy.
+  unhealthyTicks++;
+  if (unhealthyTicks >= 3 && job.child) {
+    log(`server is not answering /health after ${unhealthyTicks} checks; restarting it`);
+    unhealthyTicks = 0;
+    job.child.kill();
+  }
+}
+
+if (relayConfigured) start('bridge', bridgeArgs);
+else log('no SUPABASE_URL/SUPABASE_KEY in .relay.env: direct-tunnel play only, no relay bridge');
+
+log(`supervising ${root} on port ${port}`);
+void supervise();
+setInterval(() => void supervise(), 10_000);
+
+function shutdown(signal) {
+  log(`${signal}: stopping`);
+  for (const job of jobs.values()) job.child?.kill();
+  setTimeout(() => process.exit(0), 500);
+}
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

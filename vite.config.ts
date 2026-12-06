@@ -33,6 +33,10 @@ const extraHosts = (process.env.__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS ?? '')
 const gameServer = process.env.GAME_SERVER ?? 'ws://127.0.0.1:8080';
 
 export default defineConfig({
+  // Relative asset URLs, so the same dist/ works at a domain root (the host at
+  // 127.0.0.1:8080) and under a GitHub Pages project path (/neon-sandbox/).
+  // With the default '/', the Pages copy 404s its own bundle.
+  base: './',
   server: {
     host: '0.0.0.0',
     port: 3000,

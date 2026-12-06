@@ -14,6 +14,8 @@ import {
 import type { InputFrame, PlayerState, SimEvent, Snapshot, Vec3 } from '../../shared/types';
 import { bracketSnapshots, clonePlayerState, interpolatePlayer } from './interpolation';
 import type { MatchResult, Transport } from './transport';
+import { createMqttGameSocket } from './mqtt-socket';
+import { createSupabaseGameSocket } from './supabase-socket';
 
 export interface DuelEvents {
   onStatus?(text: string): void;
@@ -72,6 +74,8 @@ export class SocketTransport implements Transport {
 
   private readonly arena: Arena;
   private ws: WebSocket | null = null;
+  /** Set when a named tunnel origin never opened, so the relay is dialled instead. */
+  private directDown = false;
   private token: string | null;
   private name: string;
   /** Format sent with every queue (and re-sent after a reconnect). */
@@ -131,6 +135,14 @@ export class SocketTransport implements Transport {
     return this.latest().players.find((p) => p.id === id);
   }
 
+  /**
+   * Frames per input message. A direct socket sends one per tick; a metered
+   * relay counts every message against a small per-second cap, so it halves or
+   * thirds this instead. Prediction still steps every tick.
+   */
+  private inputEvery = 1;
+  private inputPhase = 0;
+
   eventLog(): SimEvent[] {
     const out = this.pendingEvents;
     this.pendingEvents = [];
@@ -171,10 +183,16 @@ export class SocketTransport implements Transport {
         frame.seq = nextSeq(frame.seq, this.lastSeq, this.ack);
         this.lastSeq = frame.seq;
         this.clock += step;
-        this.pending.push(frame);
-        if (this.pending.length > 90) this.pending.shift();
         stepMovement(this.predicted, frame, this.arena, step, this.clock);
-        this.send({ t: 'input', frame });
+        // Only frames the server actually receives go into `pending`, because
+        // reconcile replays exactly that list: a frame held back here would be
+        // replayed as movement the server never applied.
+        this.inputPhase = (this.inputPhase + 1) % this.inputEvery;
+        if (this.inputPhase === 0) {
+          this.pending.push(frame);
+          if (this.pending.length > 90) this.pending.shift();
+          this.send({ t: 'input', frame });
+        }
       }
     }
 
@@ -316,19 +334,58 @@ export class SocketTransport implements Transport {
     // the server's public origin; an empty tag keeps the usual same-origin
     // socket. The origin can be http(s) or ws(s); /ws is appended once.
     const configured = document.querySelector<HTMLMetaElement>('meta[name="game-server"]')?.content?.trim();
-    let url: string;
-    if (configured) {
+    // When every tunnel hostname is blocked, the page publishes through shared
+    // MQTT-over-WSS brokers and a bridge on the game-server machine relays it to
+    // the local server. Schools also drop the brokers' non-standard ports, so the
+    // tag lists several relays and the client keeps whichever answers first. The
+    // game-server tag then stays empty; no inbound tunnel is needed at all.
+    const brokerList = document.querySelector<HTMLMetaElement>('meta[name="game-mqtt"]')?.content?.trim();
+    const room = document.querySelector<HTMLMetaElement>('meta[name="game-room"]')?.content?.trim();
+    // A Supabase project relays over a 443 WebSocket on a host school filters
+    // pass, which the MQTT brokers (8081/8084/8884) cannot: only 443 gets out.
+    // Preferred when configured, with the broker list kept as the fallback.
+    const supabaseUrl = document.querySelector<HTMLMetaElement>('meta[name="game-supabase"]')?.content?.trim();
+    const supabaseKey = document.querySelector<HTMLMetaElement>('meta[name="game-supabase-key"]')?.content?.trim();
+    const brokers = (brokerList ?? '').split(/[\s,]+/).filter(Boolean);
+    // Served from the machine that hosts the game, so dial it directly: a relay
+    // there would prove nothing and spend the project's message budget that the
+    // players need.
+    const local =
+      location.hostname === '127.0.0.1' ||
+      location.hostname === 'localhost' ||
+      location.hostname === '[::1]' ||
+      location.hostname === '::1';
+    let socket: WebSocket;
+    // A named tunnel origin is dialled first: it is the only path that runs the
+    // full tick rate, with nothing between the page and the server and no
+    // message budget. If it never opens - tunnel down, or a filter blocks the
+    // hostname - the relays below take over for the rest of the session, so the
+    // game carries on slower instead of not at all.
+    const useDirect = Boolean(configured) && !this.directDown;
+    let direct = false;
+    if (local) {
+      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`);
+    } else if (configured && useDirect) {
       const base = configured.replace(/^http/, 'ws').replace(/\/+$/, '');
-      url = base.endsWith('/ws') ? base : `${base}/ws`;
+      socket = new WebSocket(base.endsWith('/ws') ? base : `${base}/ws`);
+      direct = true;
+    } else if (supabaseUrl && supabaseKey && room) {
+      socket = createSupabaseGameSocket(supabaseUrl, supabaseKey, room);
+    } else if (brokers.length > 0 && room) {
+      socket = createMqttGameSocket(brokers, room);
     } else {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      url = `${protocol}//${location.host}/ws`;
+      socket = new WebSocket(`${protocol}//${location.host}/ws`);
     }
-    const socket = new WebSocket(url);
     this.ws = socket;
+    let opened = false;
+    const relayHz = (socket as WebSocket & { inputHz?: number }).inputHz;
+    this.inputEvery = relayHz && relayHz > 0 ? Math.max(1, Math.round(TICK_HZ / relayHz)) : 1;
+    this.inputPhase = 0;
 
     socket.addEventListener('open', () => {
       if (this.ws !== socket) return;
+      opened = true;
       this.events.onStatus?.('ONLINE');
       this.send({
         t: 'hello',
@@ -351,6 +408,9 @@ export class SocketTransport implements Transport {
     socket.addEventListener('close', () => {
       if (this.ws !== socket) return;
       this.ws = null;
+      // A tunnel that never opened is not coming back on that URL (it rotates
+      // whenever it restarts): fall back to the relay rather than retry forever.
+      if (direct && !opened) this.directDown = true;
       // Nobody is stepping the lobby body any more; stop predicting it.
       if (this.inWarmup) {
         this.inWarmup = false;

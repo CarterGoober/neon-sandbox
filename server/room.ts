@@ -1,5 +1,5 @@
 import type { Arena } from '../src/shared/arena';
-import { Match, TICK_RATE } from '../src/shared/match';
+import { LAG_COMP_MS, Match, TICK_RATE } from '../src/shared/match';
 import type { InputFrame, SimEvent } from '../src/shared/types';
 import {
   RECONNECT_GRACE_MS,
@@ -64,7 +64,9 @@ export class Room {
     private onClose: (room: Room) => void,
   ) {
     this.id = id;
-    this.match = new Match(arena, seed);
+    // Networked duel: resolve shots against where the shooter's screen drew the
+    // target. Local practice leaves this at 0, because there is no lag to hide.
+    this.match = new Match(arena, seed, undefined, LAG_COMP_MS);
   }
 
   get isEnded(): boolean {

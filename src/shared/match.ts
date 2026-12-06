@@ -70,6 +70,24 @@ function clonePlayer(p: PlayerState): PlayerState {
 }
 
 /**
+ * How far back a hitscan shot is resolved on a networked match. A client draws
+ * its rivals one interpolation buffer plus about half a snapshot behind the
+ * server, so tracing at "now" makes a running target look hit and score nothing.
+ * This is that gap. Only `Room` passes it: a local match has no lag to hide, so
+ * rewinding there would make practice shots miss a target you can see.
+ */
+export const LAG_COMP_MS = 110;
+
+/** How much position history is kept for the rewind above. */
+const REWIND_WINDOW_MS = 600;
+
+/** One tick of player positions, kept so a shot can be resolved in the past. */
+interface RewindSample {
+  at: number;
+  players: Map<string, { pos: PlayerState['pos']; sliding: boolean; alive: boolean }>;
+}
+
+/**
  * The match simulation. Milestone 1 runs this in the browser through a local
  * transport; milestone 2 runs the exact same class on the server with inputs
  * arriving over WebSockets. Nothing in here trusts an input it did not
@@ -93,6 +111,8 @@ export class Match {
   private projectileId = 0;
 
   private readonly intermissionSeconds: number;
+  /** Milliseconds of position history a shot is resolved against; 0 for local play. */
+  private readonly lagCompMs: number;
   /**
    * Rockets left in a match-limited weapon, keyed `playerId:weaponId`. Kept
    * while the weapon is stowed so swapping it out and back cannot refill it.
@@ -114,10 +134,16 @@ export class Match {
   private bots = new Map<string, BotBrain>();
   private rng: () => number;
 
-  constructor(arena: Arena, seed = 0x5eed, intermissionSeconds = INTERMISSION_SECONDS) {
+  constructor(
+    arena: Arena,
+    seed = 0x5eed,
+    intermissionSeconds = INTERMISSION_SECONDS,
+    lagCompMs = 0,
+  ) {
     this.arena = arena;
     this.rng = mulberry32(seed);
     this.intermissionSeconds = Math.max(0, intermissionSeconds);
+    this.lagCompMs = Math.max(0, lagCompMs);
     // A new match starts on an intact map. Between rounds the damage stands.
     this.arena.destruction.clear();
   }
@@ -268,6 +294,8 @@ export class Match {
     return true;
   }
 
+  private readonly rewind: RewindSample[] = [];
+
   getPlayer(id: string): PlayerState | undefined {
     return this.players.find((p) => p.id === id);
   }
@@ -320,7 +348,41 @@ export class Match {
       this.regenerate(p, dt);
     }
 
+    this.recordRewind();
     if (!warmup) this.checkRoundEnd();
+  }
+
+  /** Samples positions once a tick so a shot can be resolved in the past. */
+  private recordRewind(): void {
+    if (this.lagCompMs <= 0) return;
+    const players = new Map<string, { pos: PlayerState['pos']; sliding: boolean; alive: boolean }>();
+    for (const p of this.players) {
+      players.set(p.id, { pos: { ...p.pos }, sliding: p.sliding, alive: p.alive });
+    }
+    this.rewind.push({ at: this.now, players });
+    const oldest = this.now - REWIND_WINDOW_MS / 1000;
+    while (this.rewind.length > 0 && this.rewind[0].at < oldest) this.rewind.shift();
+  }
+
+  /**
+   * Every rival as the shooter saw them: LAG_COMP_MS ago. The shooter's own
+   * body stays live, because that is where their camera is; only what they were
+   * aiming at is rewound.
+   */
+  private rewoundTargets(shooterId: string): PlayerState[] {
+    const when = this.now - this.lagCompMs / 1000;
+    let sample: RewindSample | undefined;
+    for (const entry of this.rewind) {
+      if (entry.at <= when) sample = entry;
+      else break;
+    }
+    if (!sample) return this.players;
+    return this.players.map((p) => {
+      if (p.id === shooterId) return p;
+      const past = sample.players.get(p.id);
+      if (!past) return p;
+      return { ...p, pos: past.pos, sliding: past.sliding, alive: p.alive && past.alive };
+    });
   }
 
   /**
@@ -564,10 +626,11 @@ export class Match {
 
     const pose = cameraPose(p, this.arena);
     const spread = spreadDegFor(def.spreadDeg, p.scoped);
+    const targets = this.rewoundTargets(p.id);
     const rays: ShotRay[] = [];
     for (let i = 0; i < def.pellets; i++) {
       const dir = spreadDirection(pose.dir, spread, this.rng);
-      const trace = traceShot(pose.origin, dir, def.range, this.arena, this.players, p.id);
+      const trace = traceShot(pose.origin, dir, def.range, this.arena, targets, p.id);
       const ray: ShotRay = { origin: pose.origin, end: trace.point };
       if (trace.targetId) {
         ray.targetId = trace.targetId;

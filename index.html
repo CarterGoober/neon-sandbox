@@ -3,8 +3,23 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-    <!-- Optional absolute match-server origin for a split deployment, e.g. a tunnel. Empty means same origin. -->
+    <!-- Optional absolute match-server origin for a split deployment, e.g. a tunnel. Empty means same origin.
+         trycloudflare.com quick tunnels are categorised as malware by school filters, so this stays empty and
+         the relays below carry the game. -->
     <meta name="game-server" content="" />
+    <!-- Relay candidates, tried all at once: schools drop the brokers' odd ports, so
+         keep several. The bridge on the game machine listens on every one of them. -->
+    <meta
+      name="game-mqtt"
+      content="wss://broker.hivemq.com:8884/mqtt, wss://broker.connectmq.com:8084/mqtt, wss://broker.emqx.io:8084/mqtt, wss://test.mosquitto.org:8081"
+    />
+    <meta name="game-room" content="neon-school-9f4c2a7d" />
+    <!-- Preferred relay: a Supabase project, because school filters let sockets
+         out only on port 443. The key is the publishable (anon) one, which is
+         meant to ship in the page; row access is protected by RLS, and these
+         channels carry only game traffic. -->
+    <meta name="game-supabase" content="https://qqkdalnzqmqqfiuolzot.supabase.co" />
+    <meta name="game-supabase-key" content="sb_publishable_z25qm6631MhT8VsGxBtRiw_D8bn12ry" />
     <title>Neon Sandbox</title>
     <link rel="icon" href="data:," />
     <meta name="description" content="Neon Sandbox - a fast third-person arena shooter in a bright voxel sandbox." />

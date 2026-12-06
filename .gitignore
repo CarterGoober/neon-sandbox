@@ -7,3 +7,8 @@ dist/
 .env.local
 /freebuff-sites-build/
 serve.local.cmd
+
+/logs/
+.relay.env
+# Screenshots and probes from testing; kept on disk, not in git.
+artifacts/
