@@ -7,6 +7,7 @@ import {
   RELAY_READY,
   clientTopic,
   helloTopic,
+  proofText,
 } from '../../shared/relay';
 
 type GameEvent = { data?: string };
@@ -22,6 +23,8 @@ const ANNOUNCE_MS = 4_000;
 const BEATS_WHEN_OPEN = 3;
 /** How long an open page waits for the bridge to answer a heartbeat. */
 const HEARTBEAT_GRACE_MS = 6_000;
+/** How many single-use proofs to keep ready, so an announcement never waits. */
+const PROOF_POOL = 6;
 /** The bridge never answered the announcement: give up on this topic. */
 const READY_DEADLINE_MS = 10_000;
 
@@ -82,8 +85,22 @@ class SupabaseGameSocket {
     this.announce(true);
   };
   private closed = false;
+  /**
+   * The room's join key, which is deliberately not in this bundle: it arrives
+   * in the class link (`?k=`) and is kept in localStorage from then on. Null
+   * until the proof is ready, because announcing earlier would be refused.
+   */
+  private readonly secret: string;
+  /**
+   * Pre-signed announcements. A nonce is single-use on the bridge and this page
+   * re-announces every few seconds, so one proof would be spent immediately;
+   * they are minted in the background and popped one per announcement.
+   */
+  private readonly proofs: { nonce: string; mac: string }[] = [];
+  private refilling = false;
 
-  constructor(url: string, key: string, room: string) {
+  constructor(url: string, key: string, room: string, secret: string) {
+    this.secret = secret;
     const random = new Uint8Array(8);
     crypto.getRandomValues(random);
     this.id = Array.from(random, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -141,6 +158,51 @@ class SupabaseGameSocket {
       }
       if (status === 'CLOSED') this.fail();
     });
+
+    void this.refill();
+  }
+
+  /**
+   * Mints the proofs the bridge checks before it will join this page's topic.
+   *
+   * A plain shared string in the hello payload would be readable by anyone
+   * subscribed to the room's hello topic - which is public - so the page signs
+   * a nonce instead: a listener can read the nonce and the signature but cannot
+   * produce one for a nonce it has not been given, and the bridge spends each
+   * nonce once. Without a key the page announces unsigned, which only a bridge
+   * with no RELAY_SECRET accepts.
+   */
+  private async refill(): Promise<void> {
+    if (this.refilling || this.closed || !this.secret) return;
+    this.refilling = true;
+    try {
+      const text = new TextEncoder();
+      const hmac = await crypto.subtle.importKey(
+        'raw',
+        text.encode(this.secret),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign'],
+      );
+      while (!this.closed && this.proofs.length < PROOF_POOL) {
+        const nonceBytes = new Uint8Array(16);
+        crypto.getRandomValues(nonceBytes);
+        const nonce = Array.from(nonceBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+        const mac = new Uint8Array(
+          await crypto.subtle.sign('HMAC', hmac, text.encode(proofText(this.id, nonce))),
+        );
+        this.proofs.push({
+          nonce,
+          mac: Array.from(mac, (b) => b.toString(16).padStart(2, '0')).join(''),
+        });
+      }
+    } catch {
+      // No Web Crypto (or not a secure context): announce unsigned and let the
+      // bridge decide, rather than sitting silent until the deadline.
+    } finally {
+      this.refilling = false;
+    }
+    if (this.proofs.length > 0) this.announce(true);
   }
 
   addEventListener(type: string, listener: Listener): void {
@@ -175,8 +237,23 @@ class SupabaseGameSocket {
     const beat = this.readyState === OPEN ? ++this.beats % BEATS_WHEN_OPEN : 0;
     if (!force && this.readyState === OPEN && beat !== 0) return;
 
+    // A nonce is spent on first use, so every announcement carries a fresh one.
+    if (this.secret && this.proofs.length === 0) {
+      void this.refill();
+      return;
+    }
+    const proof = this.proofs.shift();
+    if (this.secret) void this.refill();
     void this.helloChannel
-      .send({ type: 'broadcast', event: RELAY_HELLO, payload: { id: this.id, room: this.room } })
+      .send({
+        type: 'broadcast',
+        event: RELAY_HELLO,
+        payload: {
+          id: this.id,
+          room: this.room,
+          ...(proof ? { nonce: proof.nonce, mac: proof.mac } : {}),
+        },
+      })
       .catch(() => {
         // The next beat tries again.
       });
@@ -262,6 +339,43 @@ class SupabaseGameSocket {
   }
 }
 
-export function createSupabaseGameSocket(url: string, key: string, room: string): WebSocket {
-  return new SupabaseGameSocket(url, key, room) as unknown as WebSocket;
+/**
+ * The room's join key, from the class link or from the last visit.
+ *
+ * It is read from `?k=` once and stored, then the query parameter is removed
+ * from the address bar so a screenshot or a shared tab does not carry it. The
+ * stored value is what makes the plain bookmark work afterwards.
+ */
+export function relayKey(): string {
+  if (typeof location === 'undefined') return '';
+  let fromUrl = '';
+  try {
+    const url = new URL(location.href);
+    fromUrl = url.searchParams.get('k')?.trim() ?? '';
+    if (fromUrl) {
+      url.searchParams.delete('k');
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  } catch {
+    return '';
+  }
+  try {
+    if (fromUrl) {
+      localStorage.setItem('neon.relayKey', fromUrl);
+      return fromUrl;
+    }
+    return localStorage.getItem('neon.relayKey')?.trim() ?? '';
+  } catch {
+    // A browser that refuses storage still gets this visit, just not the next.
+    return fromUrl;
+  }
+}
+
+export function createSupabaseGameSocket(
+  url: string,
+  key: string,
+  room: string,
+  secret: string,
+): WebSocket {
+  return new SupabaseGameSocket(url, key, room, secret) as unknown as WebSocket;
 }

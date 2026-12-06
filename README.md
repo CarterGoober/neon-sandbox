@@ -518,6 +518,12 @@ left empty - through the Supabase Realtime relay the host machine joins with its
 `.relay.env`, using the room id in `index.html`'s `game-room`. `HOSTING.txt`
 covers the host half of that setup.
 
+The relay room is locked with a key that is not in the bundle. The host sets
+`RELAY_SECRET` and shares a `?k=...` class link; the page signs a single-use
+nonce for each announcement and the bridge refuses anything that cannot prove
+itself, so the public page alone cannot open sessions. The link is stored in the
+browser after the first visit, so the plain URL works from then on.
+
 The platform steps below have not been run against a live account.
 
 ### Fly.io — free plan, always on

@@ -16,6 +16,26 @@ export const RELAY_IN = 'in';
 /** Bridge -> page: one game protocol message. */
 export const RELAY_OUT = 'out';
 
+/**
+ * What a page announces on the room's hello topic.
+ *
+ * `nonce` and `mac` are the proof that the page belongs to the room rather than
+ * having only read the public page. They are optional because a bridge with no
+ * RELAY_SECRET accepts a bare announcement; a bridge with one ignores anything
+ * that cannot prove itself.
+ */
+export interface RelayHello {
+  id: string;
+  room: string;
+  /** Single-use random hex; the proof is bound to it, so it cannot be replayed. */
+  nonce?: string;
+  /** HMAC-SHA256(RELAY_SECRET, proofText(id, nonce)) in hex. */
+  mac?: string;
+}
+
+/** The exact string a page's proof covers. Both sides must build it the same way. */
+export const proofText = (id: string, nonce: string): string => `${id}:${nonce}`;
+
 /** The room's public topic, where pages announce themselves. */
 export const helloTopic = (room: string): string => `hello-${room}`;
 /** A single page's private topic, joined only by that page and the bridge. */

@@ -15,7 +15,7 @@ import type { InputFrame, PlayerState, SimEvent, Snapshot, Vec3 } from '../../sh
 import { bracketSnapshots, clonePlayerState, interpolatePlayer } from './interpolation';
 import type { MatchResult, Transport } from './transport';
 import { createMqttGameSocket } from './mqtt-socket';
-import { createSupabaseGameSocket } from './supabase-socket';
+import { createSupabaseGameSocket, relayKey } from './supabase-socket';
 
 export interface DuelEvents {
   onStatus?(text: string): void;
@@ -370,7 +370,13 @@ export class SocketTransport implements Transport {
       socket = new WebSocket(base.endsWith('/ws') ? base : `${base}/ws`);
       direct = true;
     } else if (supabaseUrl && supabaseKey && room) {
-      socket = createSupabaseGameSocket(supabaseUrl, supabaseKey, room);
+      const secret = relayKey();
+      if (!secret) {
+        console.warn(
+          '[relay] no join key stored: open the class link (?k=...) once, or this page cannot prove it belongs in the room',
+        );
+      }
+      socket = createSupabaseGameSocket(supabaseUrl, supabaseKey, room, secret);
     } else if (brokers.length > 0 && room) {
       socket = createMqttGameSocket(brokers, room);
     } else {

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js';
 import WebSocket from 'ws';
 import {
@@ -9,6 +9,8 @@ import {
   RELAY_READY,
   clientTopic,
   helloTopic,
+  proofText,
+  type RelayHello,
 } from '../src/shared/relay';
 
 /**
@@ -45,6 +47,23 @@ const SERVER = process.env.GAME_SERVER ?? 'ws://127.0.0.1:8080/ws';
  * room in about a minute and a half instead of five.
  */
 const IDLE_MS = 90_000;
+/**
+ * The room's join key. Without one, anyone who reads the public page - which
+ * carries the Supabase key and the room id - can announce a topic, and each
+ * announcement opens a session on the server. Those sessions all arrive from
+ * 127.0.0.1, where the server caps them at eight, so a handful of fake ones
+ * locks the real players out and burns the message budget. With a key set, an
+ * announcement must carry an HMAC over a single-use nonce, so the public page
+ * alone is not enough. The key is never in the bundle: it arrives in the class
+ * link (?k=...).
+ */
+const SECRET = process.env.RELAY_SECRET ?? '';
+/** Pages served at once. Above the players a class needs, below the server cap. */
+const MAX_SESSIONS = Number.parseInt(process.env.MAX_RELAY_SESSIONS ?? '12', 10) || 12;
+/** New sessions a minute, so a flood cannot churn through the budget. */
+const MAX_JOINS_PER_MIN = 15;
+/** How long a spent nonce is remembered; longer than any announcement retry. */
+const NONCE_TTL_MS = 5 * 60_000;
 
 if (!SUPABASE_URL || !SUPABASE_KEY) {
   console.error('[bridge] set SUPABASE_URL and SUPABASE_KEY (project URL + anon key)');
@@ -70,6 +89,53 @@ const joining = new Map<string, Promise<Session | null>>();
 
 function log(message: string): void {
   console.log(`[bridge] ${message}`);
+}
+
+/**
+ * A refused announcement is logged once per reason per 20 s: a flood is exactly
+ * when the log would otherwise become the bigger problem.
+ */
+const lastReject = new Map<string, number>();
+function reject(reason: string): void {
+  const now = Date.now();
+  if (now - (lastReject.get(reason) ?? 0) < 20_000) return;
+  lastReject.set(reason, now);
+  log(`refused an announcement: ${reason}`);
+}
+
+/** Nonces already spent, with the time they were spent. */
+const seenNonces = new Map<string, number>();
+
+/**
+ * Whether an announcement may open a session. With no RELAY_SECRET the room is
+ * open, which is the old behaviour and what a relay-only setup still gets.
+ */
+function admitted(announced: RelayHello): boolean {
+  if (!SECRET) return true;
+  if (!announced.nonce || !announced.mac) {
+    reject('no join proof - open the class link');
+    return false;
+  }
+  const now = Date.now();
+  // Insertion order is oldest first, so the sweep can stop at the first live one.
+  for (const [nonce, at] of seenNonces) {
+    if (now - at < NONCE_TTL_MS) break;
+    seenNonces.delete(nonce);
+  }
+  if (seenNonces.has(announced.nonce)) {
+    reject('a replayed proof');
+    return false;
+  }
+  const expected = createHmac('sha256', SECRET)
+    .update(proofText(announced.id, announced.nonce))
+    .digest();
+  const given = /^[0-9a-f]{64}$/.test(announced.mac) ? Buffer.from(announced.mac, 'hex') : null;
+  if (!given || given.length !== expected.length || !timingSafeEqual(given, expected)) {
+    reject('a proof that does not match the room key');
+    return false;
+  }
+  seenNonces.set(announced.nonce, now);
+  return true;
 }
 
 /**
@@ -205,15 +271,49 @@ const hello = supabase.channel(helloTopic(ROOM), {
   config: { broadcast: { self: false, ack: false } },
 });
 
+let joinsThisWindow = 0;
+let joinWindowAt = Date.now();
+
 hello.on('broadcast', { event: RELAY_HELLO }, ({ payload }) => {
-  const announced = payload as { id?: string; room?: string } | undefined;
+  const announced = payload as Partial<RelayHello> | undefined;
   if (!announced || typeof announced.id !== 'string' || announced.room !== ROOM) return;
+  const helloMessage: RelayHello = {
+    id: announced.id,
+    room: ROOM,
+    ...(typeof announced.nonce === 'string' ? { nonce: announced.nonce } : {}),
+    ...(typeof announced.mac === 'string' ? { mac: announced.mac } : {}),
+  };
+  // A page already being served only has to prove itself once: its heartbeats
+  // arrive with their own fresh proofs, but re-answering an existing session is
+  // not what a stranger could abuse.
+  if (!sessions.has(announced.id)) {
+    if (!admitted(helloMessage)) return;
+    const now = Date.now();
+    if (now - joinWindowAt > 60_000) {
+      joinWindowAt = now;
+      joinsThisWindow = 0;
+    }
+    if (joinsThisWindow >= MAX_JOINS_PER_MIN) {
+      reject(`more than ${MAX_JOINS_PER_MIN} new sessions a minute`);
+      return;
+    }
+    if (sessions.size >= MAX_SESSIONS) {
+      reject(`the room is full (${MAX_SESSIONS} pages)`);
+      return;
+    }
+    joinsThisWindow += 1;
+  }
   void ensureSession(announced.id);
 });
 
 hello.subscribe((status) => {
   if (status === 'SUBSCRIBED') {
     log(`room ${ROOM} on ${SUPABASE_URL}, relaying to ${SERVER}`);
+    log(
+      SECRET
+        ? `room is locked: announcements must prove the join key (max ${MAX_SESSIONS} pages)`
+        : 'WARNING: RELAY_SECRET is not set, so anyone who reads the page can join the room',
+    );
   } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
     log(`${status} - check the URL, the key and that the project is running`);
   }

@@ -58,6 +58,26 @@ KEEPING THE FREE SUPABASE PROJECT AWAKE
     create policy "anon can read keepalive"
       on public.keepalive for select to anon using (true);
 
+LOCKING THE RELAY ROOM
+  The page ships the Supabase key and the room id, so anyone who reads it could
+  otherwise announce themselves on the room's hello topic. Each announcement
+  opens a session on the server, and every bridge session arrives from
+  127.0.0.1, where the server caps connections at eight: a handful of fake ones
+  locks the real players out and spends the message budget.
+
+  Set RELAY_SECRET in .relay.env to a random string. It is deliberately not in
+  the page: each page signs a fresh single-use nonce with HMAC-SHA256 and the
+  bridge refuses any announcement that cannot prove it. The key reaches a page
+  in the class link, ?k=..., and the page keeps it in localStorage after that.
+
+  join-link.txt in this folder holds the ready-made class link. Share that
+  rather than the bare Pages URL. Anyone holding the link can play - that is the
+  trade for a static page with no login - but the page alone is not enough.
+
+  MAX_RELAY_SESSIONS (default 12) caps pages served at once; new sessions are
+  also limited to 15 a minute. Without RELAY_SECRET the bridge accepts any
+  announcement and says so in the log when it starts.
+
 LIMITS OF THE FREE RELAY
   About 100 messages a second and 2 million a month. That carries 1v1 (roughly
   85/s) for about 6-7 hours of play a month. 2v2 does not fit. A tunnel on an
