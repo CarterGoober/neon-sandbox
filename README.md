@@ -20,12 +20,11 @@ enough for the 40-scrap RECRUIT starter skin, so the first buy shows the loop
 (the free READY pose and the 5/15/30-kill pose unlocks are unchanged). Accounts
 and cross-device persistence are still ahead; see the roadmap at the end.
 
-**Play it in the browser: <https://neon-sandbox-iy2dj9.freebuff.site/>** — the
-deployed client build. Practice vs bots and the walk-around lobby run entirely in
-your tab. The deployed site Worker proxies `/ws` to a public tunnel to the match
-server, so online duels work while that server and tunnel stay up; a static
-build without the proxy (or the `<meta name="game-server">` override) dials
-same-origin `/ws` and is practice-only.
+**Play it in the browser: <https://cartergoober.github.io/neon-sandbox/>** — the
+published client build. Practice vs bots and the walk-around lobby run entirely
+in your tab. Online duels are served by a match server on a home machine, which
+the page reaches through a Supabase Realtime relay (or a direct
+`<meta name="game-server">` override); with neither, the page is practice-only.
 
 ![A red fighter sliding across the white sandbox arena while an opponent trades shots from cover](artifacts/arena.webp)
 
@@ -482,19 +481,44 @@ one live duel over that same port with an authoritative body moving, and a
 `SIGTERM` that closes clients with `1001` before the process exits 0.
 
 `npm run typecheck` is clean under `strict` with `noUnusedLocals`, and
-`npm run build` produces `dist/` (`583 kB` JS, `15.0 kB` CSS before gzip).
+`npm run build` produces `dist/` (`1,228 kB` JS, `21.1 kB` CSS before gzip).
 
 ## Deploying
 
-One Node process serves the built client, the `/ws` socket and `/health`, so any
-host that can keep `npm run server` running behind TLS works. **The client is
-hosted today**: <https://neon-sandbox-iy2dj9.freebuff.site/> serves the built
-`dist/` from Cloudflare as static files, and its Worker proxies `/ws` to a public
-tunnel to the match server, so the hosted page can play online while that tunnel
-is up. A split deployment can instead set `<meta name="game-server"
-content="wss://…">` in `index.html`; without either, the client dials same-origin
-`/ws` and the static host is practice-only. The steps below have not been run
-against a live account.
+The static client and the match server are deployed separately. The client is
+live at <https://cartergoober.github.io/neon-sandbox/> and is built by CI; the
+server is the one process that has to be kept up.
+
+### Publishing the client (GitHub Pages)
+
+`.github/workflows/pages.yml` is the whole publish. Nothing is built by hand, and
+no branch is written back:
+
+1. Repository settings -> Pages -> Build and deployment -> Source must be
+   **GitHub Actions**. It is already set and should stay set; the `gh-pages`
+   branch it replaced has been deleted.
+2. Push to `main`. The workflow runs `npm ci`, then `npm run build` (typecheck,
+   then Vite into `dist/`), uploads `dist/` as the Pages artifact and deploys it
+   with `actions/deploy-pages`. A type error fails the publish instead of
+   shipping a page that cannot start.
+3. Confirm it landed: the `<script>` hash in the served `index.html` changes.
+
+```sh
+curl -s https://cartergoober.github.io/neon-sandbox/ | grep -o 'index-.*\.js'
+```
+
+A push to any other branch runs `ci` only, never a publish. `ci` builds the same
+way on every push and pull request, so a failure there means the page would not
+have started either.
+
+The published page is static, so on its own it can only run practice: there is no
+server on that origin. It reaches a match server either through
+`<meta name="game-server" content="wss://...">` in `index.html`, or - with that
+left empty - through the Supabase Realtime relay the host machine joins with its
+`.relay.env`, using the room id in `index.html`'s `game-room`. `HOSTING.txt`
+covers the host half of that setup.
+
+The platform steps below have not been run against a live account.
 
 ### Fly.io — free plan, always on
 
@@ -611,7 +635,7 @@ few players:
 3. Start it: `npm run server`. It serves `dist/` and `/ws` on `:8080` for every
    interface; `PORT=9000 npm run server` if that port is taken.
 4. Check it before inviting anyone: `curl -s localhost:8080/health` prints
-   `{"status":"ok",...,"protocol":8,...}`. Then open `http://<laptop-ip>:8080/`
+   `{"status":"ok",...,"protocol":11,...}`. Then open `http://<laptop-ip>:8080/`
    from another machine - the panel, **WALK AROUND**, the queue pads and
    **SERVER DUEL** all run against that process.
 5. Keep it up across logins with a systemd unit (`Restart=always`) or, for an
@@ -646,7 +670,7 @@ the queue and forgets the resume tokens.
 `GET /health` (and `/healthz`) answers with JSON, never cached:
 
 ```json
-{"status":"ok","uptimeSec":42,"protocol":8,"connections":4,"sessions":4,"rooms":1,"queued":0}
+{"status":"ok","uptimeSec":42,"protocol":11,"connections":4,"sessions":4,"rooms":1,"queued":0}
 ```
 
 During a shutdown it returns `503` with `"status":"shutting_down"`, so a load
@@ -657,8 +681,9 @@ balancer stops sending new players before the process goes away.
 - Postgres, Prisma and `docker-compose.yml` (next part of milestone 2: accounts,
   persisted inventory and match history)
 - Online 5v5 (the hosted room seats four: 1v1 or 2v2)
-- A hosted match server: the public build above is static, so its WebSocket duel
-  needs the deploy steps run against a live account (milestone 5)
+- A hosted match server: the page is static and reaches the duel server on a
+  spare machine through the relay, so nobody can play online while that machine
+  is off
 - Server-side anti-cheat beyond input validation (no movement history checks yet)
 
 ## Assets
