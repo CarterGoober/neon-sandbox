@@ -1,0 +1,55 @@
+name: pages
+
+# Builds the client on every push to main and publishes dist/, so the site never
+# depends on a bundle uploaded by hand. Settings -> Pages must have its source set
+# to "GitHub Actions" once; until then the deploy job has no Pages site to publish.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One publish at a time. A push that lands mid-deploy waits instead of cancelling
+# it, so the live site is always a whole build rather than a half-replaced one.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      # tsc --noEmit then vite build: a type error fails the publish rather than
+      # shipping a page that cannot start.
+      - name: Build the client
+        run: npm run build
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
