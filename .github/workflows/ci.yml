@@ -39,7 +39,11 @@ jobs:
           PORT=8099 TRUST_PROXY=1 node --import tsx server/index.ts > /tmp/container.log 2>&1 &
           pid=$!
           for _ in $(seq 1 100); do curl -sf -o /dev/null http://127.0.0.1:8099/health && break; sleep 0.1; done
-          curl -sf http://127.0.0.1:8099/health | grep -q '"protocol":2'
+          # Read the version from the shared constant: a literal here went stale
+          # the first time the protocol moved (2 while the server spoke 11).
+          protocol=$(node --import tsx -e 'import("./src/shared/protocol.ts").then((m) => console.log(m.PROTOCOL_VERSION))')
+          test -n "$protocol"
+          curl -sf http://127.0.0.1:8099/health | grep -q "\"protocol\":$protocol"
           curl -sf http://127.0.0.1:8099/ | grep -q '<title>Neon Sandbox</title>'
           code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 \
             -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
@@ -49,4 +53,4 @@ jobs:
           kill -INT "$pid"
           wait "$pid"
           grep -q 'shutting down (SIGINT)' /tmp/container.log
-          echo "container command: /health ok, static ok, /ws $code, SIGINT exit 0"
+          echo "container command: /health ok on protocol $protocol, static ok, /ws $code, SIGINT exit 0"
