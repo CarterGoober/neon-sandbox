@@ -36,6 +36,23 @@ HOW IT WORKS
   through the Supabase project in .relay.env, because school only lets port 443
   out. The bridge relays each browser to this server, which stays authoritative.
 
+KEEPING THE FREE SUPABASE PROJECT AWAKE
+  Supabase pauses a free project after about a week of low database activity.
+  The relay only uses Realtime broadcasts, which do not count, so the host now
+  reads one row from public.keepalive every four hours. That is the documented
+  kind of request; it is not a guarantee. Until the table exists the log says
+  "no public.keepalive table yet" every four hours, which is harmless but means
+  nothing is being kept awake. Create it once in the dashboard SQL editor:
+
+    create table if not exists public.keepalive (
+      id int primary key,
+      seen timestamptz not null default now()
+    );
+    insert into public.keepalive (id) values (1) on conflict (id) do nothing;
+    alter table public.keepalive enable row level security;
+    create policy "anon can read keepalive"
+      on public.keepalive for select to anon using (true);
+
 LIMITS OF THE FREE RELAY
   About 100 messages a second and 2 million a month. That carries 1v1 (roughly
   85/s) for about 6-7 hours of play a month. 2v2 does not fit. A tunnel on an

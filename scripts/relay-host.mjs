@@ -201,12 +201,47 @@ async function supervise() {
   }
 }
 
+/**
+ * Keeps the Free Supabase project from being paused for inactivity.
+ *
+ * A free project is paused after about a week of low database activity, and
+ * this relay never touches Postgres: Realtime broadcasts are ephemeral, so a
+ * week without a duel can pause the project that hosted the last one. One small
+ * read a few times a day is the kind of request that counts. Best effort by
+ * design - a missing table or a dead network is logged and never takes the
+ * host down, because the game still serves locally without it.
+ */
+const KEEPALIVE_FIRST_MS = 30_000;
+const KEEPALIVE_EVERY_MS = 4 * 60 * 60 * 1000;
+
+async function keepAlive() {
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_KEY;
+  if (!url || !key) return;
+  try {
+    const response = await fetch(`${url.replace(/\/+$/, '')}/rest/v1/keepalive?select=id&limit=1`, {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.ok) log('keepalive: read a row from public.keepalive');
+    else if (response.status === 404) log('keepalive: no public.keepalive table yet - see HOSTING.txt for the SQL');
+    else log(`keepalive: Supabase answered ${response.status}`);
+  } catch (error) {
+    log(`keepalive: could not reach Supabase (${error.message})`);
+  }
+}
+
 if (relayConfigured) start('bridge', bridgeArgs);
 else log('no SUPABASE_URL/SUPABASE_KEY in .relay.env: direct-tunnel play only, no relay bridge');
 
 log(`supervising ${root} on port ${port}`);
 void supervise();
 setInterval(() => void supervise(), 10_000);
+
+if (relayConfigured) {
+  setTimeout(() => void keepAlive(), KEEPALIVE_FIRST_MS);
+  setInterval(() => void keepAlive(), KEEPALIVE_EVERY_MS);
+}
 
 function shutdown(signal) {
   log(`${signal}: stopping`);
