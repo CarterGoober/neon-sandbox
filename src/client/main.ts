@@ -1,6 +1,6 @@
 import '../style.css';
 import { createSandboxArena } from '../shared/arena';
-import { createView } from './render/scene';
+import { createView, lightenGpuLoad } from './render/scene';
 import { buildArena } from './render/arena';
 import { CharacterView, paletteForStyle, paletteForTeam } from './render/character';
 import { Effects } from './render/effects';
@@ -1586,6 +1586,19 @@ function handleEvents(events: SimEvent[]): void {
 }
 
 let lastFrame = performance.now();
+/**
+ * Slow-machine fallback: frame time is input latency here, because input is
+ * sampled per tick inside the render frame. If the first seconds average under
+ * about 22 fps the render cost is dropped once and stays dropped - climbing
+ * back would only make a borderline machine flicker between looks.
+ */
+const SLOW_FRAME_MS = 45;
+const SLOW_WINDOW_MS = 2_000;
+/** Shader compile and the first paint are not the machine's steady state. */
+const SLOW_IGNORE_MS = 5_000;
+let slowClock = 0;
+let slowFrames = 0;
+let slowSettled = false;
 let lastInHub: boolean | null = null;
 /** Last pad prompt drawn, so the DOM is only touched when it changes. */
 let lastPrompt: string | null = null;
@@ -1597,8 +1610,30 @@ let countdownBeat = 0;
 
 function frame(nowMs: number): void {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, Math.max(0, (nowMs - lastFrame) / 1000));
+  const frameMs = Math.max(0, nowMs - lastFrame);
+  const dt = Math.min(0.05, frameMs / 1000);
   lastFrame = nowMs;
+
+  if (!slowSettled) {
+    // A hidden tab, a long GC pause or a disk stall is not a slow GPU: drop
+    // the window rather than letting one huge frame condemn the machine.
+    if (frameMs > 250) {
+      slowClock = 0;
+      slowFrames = 0;
+    } else {
+      slowClock += frameMs;
+      slowFrames++;
+      if (slowClock >= SLOW_WINDOW_MS) {
+        const average = slowClock / slowFrames;
+        slowClock = 0;
+        slowFrames = 0;
+        if (nowMs >= SLOW_IGNORE_MS && average > SLOW_FRAME_MS) {
+          slowSettled = true;
+          lightenGpuLoad(view);
+        }
+      }
+    }
+  }
 
   const active = transport;
   if (active && input.isLocked) {

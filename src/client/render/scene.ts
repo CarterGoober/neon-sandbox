@@ -104,3 +104,24 @@ export function createView(canvas: HTMLCanvasElement): View {
 
   return { renderer, scene, camera, sun };
 }
+
+/**
+ * Drops the two costs that dominate a weak integrated GPU: the extra pixels of
+ * a high pixel ratio (a 2x screen is four times the fill) and the shadow pass,
+ * which redraws the arena at map size every frame.
+ *
+ * Frame time is input latency in this game - input is sampled per simulation
+ * tick inside the render frame - so a machine under about 22 fps is fighting
+ * its own GPU as well as the network. Only the slow-machine fallback calls
+ * this, once.
+ */
+export function lightenGpuLoad(view: View): void {
+  if (view.renderer.getPixelRatio() > 1) view.renderer.setPixelRatio(1);
+  const shadow = view.sun.shadow;
+  if (shadow.mapSize.x <= 1024) return;
+  // Half the map is a quarter of the shadow fill. Three builds a fresh render
+  // target at the next frame, so this cannot leave the old map on screen.
+  shadow.map?.dispose();
+  shadow.map = null;
+  shadow.mapSize.set(1024, 1024);
+}
