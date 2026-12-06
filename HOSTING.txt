@@ -2,31 +2,34 @@ NEON SANDBOX - HOSTING
 Read this before a school trip.
 
 WHERE   C:\Users\carte\NeonSandbox   (the copy that actually hosts the game)
-START   double-click start-online.cmd
-        after a reboot it starts by itself (Startup shortcut "Neon Sandbox Host")
-STOP    close the "Neon Sandbox host" window
 CHECK   http://127.0.0.1:8080/health   should say {"status":"ok",...}
 LOG     logs\relay-host.log            (rotates at 2 MB)
+
+START / STOP, TWO WAYS
+  A) BOOT TASK (installed by scripts\install-boot-task.ps1, Run as administrator)
+     Starts at boot as SYSTEM, with no login. There is no window to close.
+       Start-ScheduledTask -TaskName 'Neon Sandbox Host'
+       Stop-ScheduledTask  -TaskName 'Neon Sandbox Host'
+       Get-ScheduledTask   -TaskName 'Neon Sandbox Host'    (Ready or Running)
+  B) MANUAL (the older way, still fine if the task is not installed)
+     Double-click start-online.cmd; it also starts at logon from the Startup
+     shortcut "Neon Sandbox Host". Close the "Neon Sandbox host" window to stop.
+
+  Do not use B while A is installed: the task and a user copy keep their
+  single-instance locks in different profiles, cannot see each other, and both
+  would relay. The installer moves the shortcut to ".lnk.old" for that reason.
+  The installer is safe to re-run: if the task is already installed and serving,
+  it changes nothing.
 
 ONE HOST ONLY. Two copies both answering makes the game reconnect in a loop;
 the second one refuses to start and prints which pid to stop.
 
-BETTER START: THE BOOT TASK
+WHY THE BOOT TASK EXISTS
   A Startup shortcut only runs after someone logs in, so an unattended reboot
-  leaves the game offline at the login screen until a human walks up to it.
-  scripts\install-boot-task.ps1 (Run as administrator) replaces that with a
-  scheduled task named "Neon Sandbox Host" that starts at boot as SYSTEM, needs
-  no login, and is verified by the script before it takes over.
-
-  After it is installed, do NOT double-click start-online.cmd: the task's copy
-  and a user copy keep their single-instance locks in different profiles, so
-  they cannot see each other and both would relay. Use the task instead:
-
-    Start-ScheduledTask -TaskName 'Neon Sandbox Host'
-    Stop-ScheduledTask  -TaskName 'Neon Sandbox Host'
-    Get-ScheduledTask   -TaskName 'Neon Sandbox Host'   (State: Ready/Running)
-
-  Both paths write the same logs\relay-host.log, and both serve ::8080.
+  leaves the game offline at the login screen until a human walks up to it. The
+  installer starts the task and waits for /health AND for the bridge to log that
+  it joined its Supabase channel - that second check is what proves SYSTEM has
+  network access - and restores the manual host if either one fails.
 
 HOW IT WORKS
   The page at https://cartergoober.github.io/neon-sandbox/ reaches this machine
@@ -39,7 +42,7 @@ LIMITS OF THE FREE RELAY
   allowed hostname would lift both limits - see diag.html.
 
 IF SCHOOL SHOWS OFFLINE
-  1. Is this machine on and is /health ok? If not, run start-online.cmd.
+  1. Is this machine on and is /health ok? If not, start it (A or B above).
   2. Hard refresh the page: GitHub Pages caches index.html for a few minutes.
   3. Supabase pauses a free project after about a week idle - open the project
      dashboard to wake it.
