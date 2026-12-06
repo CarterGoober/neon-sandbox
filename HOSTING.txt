@@ -38,11 +38,16 @@ HOW IT WORKS
 
 KEEPING THE FREE SUPABASE PROJECT AWAKE
   Supabase pauses a free project after about a week of low database activity.
-  The relay only uses Realtime broadcasts, which do not count, so the host now
+  The relay only uses Realtime broadcasts, which do not count, so the server
   reads one row from public.keepalive every four hours. That is the documented
-  kind of request; it is not a guarantee. Until the table exists the log says
-  "no public.keepalive table yet" every four hours, which is harmless but means
-  nothing is being kept awake. Create it once in the dashboard SQL editor:
+  kind of request; it is not a guarantee. The result is in /health, so a silent
+  failure is visible before the project pauses:
+
+    curl -s http://127.0.0.1:8080/health
+    ... "keepalive":{"state":"ok","detail":"read a row from public.keepalive"}
+
+  "state":"failing" means it is not working, and "detail" says why - usually
+  that the table does not exist yet. Create it once in the dashboard SQL editor:
 
     create table if not exists public.keepalive (
       id int primary key,

@@ -18,6 +18,7 @@ import {
   type ServerMessage,
 } from '../src/shared/protocol';
 import type { InputFrame } from '../src/shared/types';
+import { keepaliveStatus, startKeepalive, type KeepaliveStatus } from './keepalive';
 import { Room, type RoomPeer } from './room';
 import { Warmup } from './warmup';
 import { knownSkin } from '../src/shared/shop';
@@ -78,6 +79,12 @@ export interface ServerHealth {
   sessions: number;
   rooms: number;
   queued: number;
+  /**
+   * Whether the Supabase keepalive is really reading a row. A missing table or
+   * a rejected key shows here, instead of only in the log, so an operator sees
+   * it before the free project is paused for inactivity.
+   */
+  keepalive: KeepaliveStatus;
 }
 
 export interface ServerHandle {
@@ -207,6 +214,8 @@ export function startServer(
   const connectionsByIp = new Map<string, number>();
   let closing = false;
   let closingPromise: Promise<void> | null = null;
+  /** Set when the keepalive timer starts, so closing the server stops it. */
+  let stopKeepalive: () => void = () => {};
 
   const send = (ws: WebSocket | null, message: ServerMessage): void => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -247,6 +256,7 @@ export function startServer(
     sessions: byPlayer.size,
     rooms: rooms.size,
     queued: queue.filter((session) => !session.room && session.queued).length,
+    keepalive: keepaliveStatus(),
   });
 
   /** Most roster lines one broadcast will ever carry. */
@@ -718,6 +728,7 @@ export function startServer(
   const stop = (graceful: boolean): Promise<void> => {
     if (closingPromise) return closingPromise;
     closing = true;
+    stopKeepalive();
     clearInterval(heartbeat);
     clearInterval(roomClock);
     clearInterval(queueClock);
@@ -755,6 +766,9 @@ export function startServer(
       console.log(
         `Neon Sandbox server on :${address.port} (ws /ws, protocol v${PROTOCOL_VERSION}, build ${RELEASE})`,
       );
+      // The supervisor loads .relay.env into its own environment before spawning
+      // this process, so the credentials are already here when it is hosting.
+      stopKeepalive = startKeepalive();
       resolvePort({
         port: address.port,
         close: () => stop(false),
