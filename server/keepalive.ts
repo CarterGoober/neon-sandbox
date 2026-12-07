@@ -11,20 +11,28 @@
  *  1. Read one row from `public.keepalive` - the cleanest signal, since it is
  *     an ordinary table read the project cannot mistake for anything else.
  *  2. If that table does not exist (404), list the Storage buckets. That is an
- *     authenticated API call the project answers from Postgres, so it counts as
- *     activity without needing any schema change, and it works with the
- *     publishable key the host already has.
+ *     API call the project answers, so something happens, but Supabase defines
+ *     inactivity as too little *user database* activity - "a few user requests
+ *     to the database each day" - and does not document a Storage call as
+ *     counting. Reports of keepalives that never touch a table being ignored
+ *     are common. So this path reports `weak`, never `ok`: it is a heartbeat,
+ *     not protection.
  *
  * The result is reported in /health as well as the log, because a keepalive
  * that silently fails looks exactly like a working one right up until the
- * project pauses.
+ * project pauses, and a keepalive that quietly does not count looks the same.
  */
 const FIRST_CHECK_MS = 5_000;
 const EVERY_MS = 4 * 60 * 60 * 1000;
 
 export interface KeepaliveStatus {
-  /** off: no credentials. pending: not run yet. ok: the project answered. failing. */
-  state: 'off' | 'pending' | 'ok' | 'failing';
+  /**
+   * off: no credentials. pending: not run yet. ok: a user table was read, which
+   * is the documented kind of activity. weak: something answered but it is not
+   * a user database request, so it may not stop a pause. failing: nothing
+   * answered.
+   */
+  state: 'off' | 'pending' | 'ok' | 'weak' | 'failing';
   /** When the last check finished, ISO-8601, or null before the first one. */
   checkedAt: string | null;
   /** One line explaining the state; safe to show to an operator. */
@@ -90,8 +98,9 @@ export function startKeepalive(env: NodeJS.ProcessEnv = process.env): () => void
       const buckets = await ask('/storage/v1/bucket');
       if (buckets.ok) {
         settle({
-          state: 'ok',
-          detail: 'listed storage buckets (public.keepalive does not exist yet)',
+          state: 'weak',
+          detail:
+            'storage answered, but Supabase counts user database activity; run keepalive.sql and this becomes ok',
         });
       } else {
         settle({ state: 'failing', detail: `Storage answered HTTP ${buckets.status}` });

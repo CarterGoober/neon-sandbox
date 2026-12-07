@@ -46,15 +46,19 @@ KEEPING THE FREE SUPABASE PROJECT AWAKE
     curl -s http://127.0.0.1:8080/health
     ... "keepalive":{"state":"ok","detail":"read a row from public.keepalive"}
 
-  "state":"failing" means it is not working, and "detail" says why. With no
-  table, the check lists the Storage buckets instead - that is still an API call
-  the project answers from Postgres, so it counts - and says so:
+  "state":"failing" means it is not working, and "detail" says why.
 
-    "keepalive":{"state":"ok","detail":"listed storage buckets (public.keepalive does not exist yet)"}
+  With no table, the check lists the Storage buckets instead. That is only a
+  heartbeat: Supabase defines inactivity as too little USER DATABASE activity
+  ("a few user requests to the database each day"), and does not document a
+  Storage call as counting, so the check reports it honestly instead of ok:
 
-  Creating the table is still worth doing: a plain table read is the signal the
-  project certainly counts, and it removes any doubt. Run once in the dashboard
-  SQL editor, or paste the same thing from keepalive.sql in this folder:
+    "keepalive":{"state":"weak","detail":"storage answered, but Supabase counts user database activity; run keepalive.sql and this becomes ok"}
+
+  In other words "weak" means the project is NOT demonstrably protected yet.
+  Creating the table is the fix: a plain table read is the activity the docs
+  describe. Run once in the dashboard SQL editor, or paste the same thing from
+  keepalive.sql in this folder:
 
     create table if not exists public.keepalive (
       id int primary key,
