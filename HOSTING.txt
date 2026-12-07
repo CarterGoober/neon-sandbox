@@ -37,14 +37,14 @@ HOW IT WORKS
   out. The bridge relays each browser to this server, which stays authoritative.
 
 KEEPING THE FREE SUPABASE PROJECT AWAKE
-  Supabase pauses a free project after about a week of low database activity.
-  The relay only uses Realtime broadcasts, which do not count, so the server
-  reads one row from public.keepalive every four hours. That is the documented
-  kind of request; it is not a guarantee. The result is in /health, so a silent
-  failure is visible before the project pauses:
+  Supabase pauses a free project after about a week of low USER DATABASE
+  activity. The relay only uses Realtime broadcasts, which do not count, so the
+  server queries public.keepalive every four hours - a real table read, the kind
+  of request the docs describe. It is still not a guarantee. The result is in
+  /health, so a silent failure is visible before the project pauses:
 
     curl -s http://127.0.0.1:8080/health
-    ... "keepalive":{"state":"ok","detail":"read a row from public.keepalive"}
+    ... "keepalive":{"state":"ok","detail":"queried public.keepalive"}
 
   "state":"failing" means it is not working, and "detail" says why.
 

@@ -832,6 +832,23 @@ function freePort(): Promise<number> {
       health.headers['cache-control'] === 'no-store',
       `cache-control ${String(health.headers['cache-control'])}`,
     );
+    // The keepalive can only claim protection when it read a user table. A
+    // regression that reported `ok` for the Storage heartbeat would pass every
+    // other check in this file, so pin the vocabulary here.
+    const keepalive = body.keepalive as { state?: string } | undefined;
+    check(
+      'health reports a keepalive state that means one thing',
+      typeof keepalive?.state === 'string' &&
+        ['off', 'pending', 'ok', 'weak', 'failing'].includes(keepalive.state),
+      JSON.stringify(keepalive),
+    );
+    if (!process.env.SUPABASE_URL) {
+      check(
+        'a server with no relay credentials reports the keepalive as off',
+        keepalive?.state === 'off',
+        String(keepalive?.state),
+      );
+    }
 
     const shell = await rawGet(server.port, '/');
     const route = await rawGet(server.port, '/practice/somewhere?x=1');
