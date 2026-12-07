@@ -46,8 +46,15 @@ KEEPING THE FREE SUPABASE PROJECT AWAKE
     curl -s http://127.0.0.1:8080/health
     ... "keepalive":{"state":"ok","detail":"read a row from public.keepalive"}
 
-  "state":"failing" means it is not working, and "detail" says why - usually
-  that the table does not exist yet. Create it once in the dashboard SQL editor:
+  "state":"failing" means it is not working, and "detail" says why. With no
+  table, the check lists the Storage buckets instead - that is still an API call
+  the project answers from Postgres, so it counts - and says so:
+
+    "keepalive":{"state":"ok","detail":"listed storage buckets (public.keepalive does not exist yet)"}
+
+  Creating the table is still worth doing: a plain table read is the signal the
+  project certainly counts, and it removes any doubt. Run once in the dashboard
+  SQL editor, or paste the same thing from keepalive.sql in this folder:
 
     create table if not exists public.keepalive (
       id int primary key,
