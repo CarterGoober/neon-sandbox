@@ -73,8 +73,11 @@ if (existsSync(lockFile)) {
     }
   }
   if (alive) {
-    console.log(`another host is already running (pid ${running}), from another copy of this folder.`);
-    console.log(`Close its window, or stop it with: taskkill /PID ${running}`);
+    // The lock lives in app data, so the process holding it can be the real host
+    // in any folder - not necessarily a second copy. Say that, and how to stop
+    // it, or the next person goes looking for a copy that does not exist.
+    console.log(`a Neon Sandbox host is already running on this machine (pid ${running}).`);
+    console.log(`Stop it with: taskkill /PID ${running}`);
     process.exit(1);
   }
 }
@@ -98,20 +101,24 @@ function log(message) {
   }
 }
 
-/** name -> { child, restarts, startedAt, healthy } */
+/** name -> { child, restarts, startedAt, healthy, strikes, nextStartAt, lastLine } */
 const jobs = new Map();
 
 function start(name, args) {
-  const job = jobs.get(name) ?? { child: null, restarts: 0, startedAt: 0, healthy: false };
+  const job =
+    jobs.get(name) ?? { child: null, restarts: 0, startedAt: 0, healthy: false, strikes: 0, nextStartAt: 0 };
   const child = spawn(process.execPath, args, { cwd: root, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
   job.child = child;
   job.startedAt = Date.now();
   job.healthy = false;
   job.lastLine = '';
+  job.strikes = 0;
+  job.nextStartAt = 0;
   jobs.set(name, job);
   // A fresh process is not a wedged one: this is the clock the grace below
   // reads, and a restart must not inherit the previous one's strike count.
-  unhealthyTicks = 0;
+  // The count lives on the job, not in this module: the bridge restarting must
+  // not clear the server's strikes.
   log(`${name} started (pid ${child.pid})`);
 
   const forward = (stream, label) => {
@@ -139,6 +146,9 @@ function start(name, args) {
     job.restarts++;
     // A crash loop should back off instead of hammering the machine.
     const wait = Math.min(30_000, 2_000 * job.restarts);
+    // Recorded, because the poll below runs every 10 s and would otherwise
+    // restart a crashing child immediately, making this backoff a comment.
+    job.nextStartAt = Date.now() + wait;
     log(`${name} exited (${signal ?? code}); restarting in ${Math.round(wait / 1000)}s`);
     if (job.restarts === 5) {
       log(`${name} has failed ${job.restarts} times; last output was: ${job.lastLine || '(none)'}`);
@@ -164,7 +174,6 @@ async function health() {
   }
 }
 
-let unhealthyTicks = 0;
 let announced = false;
 /**
  * How long a freshly spawned child gets before /health is believed. tsx compiles
@@ -196,6 +205,8 @@ async function supervise() {
       jobs.set('server', { child: null, restarts: 0, startedAt: Date.now(), healthy: true, external: true });
       return;
     }
+    // A child that just exited asked for this delay; honour it.
+    if (Date.now() < (job?.nextStartAt ?? 0)) return;
     start('server', serverArgs);
     return;
   }
@@ -204,7 +215,7 @@ async function supervise() {
   if (!job.healthy && Date.now() - job.startedAt < START_GRACE_MS) return;
 
   if (up) {
-    unhealthyTicks = 0;
+    job.strikes = 0;
     if (!job.healthy) {
       job.healthy = true;
       if (!announced) {
@@ -216,14 +227,14 @@ async function supervise() {
   }
 
   // Three bad polls in a row (about 30 s) and the process is wedged, not busy.
-  unhealthyTicks++;
-  if (unhealthyTicks >= 3 && job.child) {
+  job.strikes++;
+  if (job.strikes >= 3 && job.child) {
     log(
-      `server is not answering /health after ${unhealthyTicks} checks ` +
+      `server is not answering /health after ${job.strikes} checks ` +
         `(up ${Math.round((Date.now() - job.startedAt) / 1000)}s); restarting it`,
     );
     log(`last output before the restart: ${job.lastLine || '(none)'}`);
-    unhealthyTicks = 0;
+    job.strikes = 0;
     job.child.kill();
   }
 }
