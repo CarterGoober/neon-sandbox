@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Neon Sandbox - host status</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #0c0a10;
+        color: #f2eefc;
+        font: 15px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      main {
+        width: min(560px, calc(100vw - 32px));
+        padding: 32px 28px;
+        border: 1px solid #2a2436;
+        border-radius: 14px;
+        background: #14101c;
+      }
+      .tag { margin: 0 0 6px; font-size: 11px; letter-spacing: .18em; color: #8b809f; }
+      h1 { margin: 0 0 8px; font-size: clamp(28px, 7vw, 40px); letter-spacing: .02em; }
+      #detail { margin: 0 0 24px; color: #b8aecb; min-height: 3em; }
+      dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 0 24px; }
+      dl div { padding: 10px 12px; border: 1px solid #241e30; border-radius: 9px; }
+      dt { font-size: 10px; letter-spacing: .14em; color: #8b809f; }
+      dd { margin: 4px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+      .live { color: #45e6b0; }
+      .late { color: #ffc857; }
+      .down { color: #ff5c72; }
+      .setup { color: #b8aecb; }
+      a { color: #67d8ff; }
+      .foot { margin: 20px 0 0; font-size: 12px; color: #7d7391; }
+      #checked { font-size: 11px; letter-spacing: .08em; color: #6f6684; margin-top: 10px; }
+    </style>
+  </head>
+  <body>
+    <main aria-live="polite">
+      <p class="tag">NEON SANDBOX - HOST STATUS</p>
+      <h1 id="headline" class="setup">CHECKING...</h1>
+      <p id="detail">Reading the last heartbeat from Supabase.</p>
+      <dl>
+        <div><dt>LAST HEARTBEAT</dt><dd id="seen">-</dd></div>
+        <div><dt>HOST UPTIME</dt><dd id="uptime">-</dd></div>
+        <div><dt>RELEASE</dt><dd id="build">-</dd></div>
+        <div><dt>PROTOCOL</dt><dd id="protocol">-</dd></div>
+      </dl>
+      <p class="foot">
+        The host rewrites one row a minute while it serves. A stale row means the laptop is asleep or off, or the host
+        stopped - not that school blocked something.
+      </p>
+      <p class="foot"><a href="./">Back to the game</a></p>
+      <p id="checked"></p>
+      <noscript><p class="foot">This page needs JavaScript to read the heartbeat.</p></noscript>
+    </main>
+    <script>
+      // The same public project the game page uses (meta tags in index.html).
+      // Both values are publishable: the key ships in the page, and RLS limits
+      // it to reading the single heartbeat row.
+      const SUPABASE_URL = 'https://qqkdalnzqmqqfiuolzot.supabase.co';
+      const SUPABASE_KEY = 'sb_publishable_z25qm6631MhT8VsGxBtRiw_D8bn12ry';
+      const QUERY =
+        SUPABASE_URL + '/rest/v1/heartbeat?select=seen_at,build,protocol,uptime_sec&id=eq.1';
+      const LIVE_MS = 3 * 60 * 1000;
+      const LATE_MS = 15 * 60 * 1000;
+
+      const el = (id) => document.getElementById(id);
+
+      function ago(ms) {
+        if (ms < 45000) return 'just now';
+        const seconds = Math.round(ms / 1000);
+        if (seconds < 90) return seconds + ' s ago';
+        const minutes = Math.round(seconds / 60);
+        if (minutes < 90) return minutes + ' min ago';
+        const hours = Math.round(minutes / 60);
+        if (hours < 36) return hours + ' h ago';
+        return Math.round(hours / 24) + ' days ago';
+      }
+
+      function duration(seconds) {
+        if (!Number.isFinite(seconds)) return '-';
+        const h = Math.floor(seconds / 3600);
+        const m = Math.floor((seconds % 3600) / 60);
+        if (h > 0) return h + ' h ' + m + ' m';
+        if (m > 0) return m + ' m ' + Math.floor(seconds % 60) + ' s';
+        return Math.max(0, Math.round(seconds)) + ' s';
+      }
+
+      function show(tone, headline, detail) {
+        const title = el('headline');
+        title.textContent = headline;
+        title.className = tone;
+        el('detail').textContent = detail;
+      }
+
+      async function poll() {
+        el('checked').textContent = 'checked ' + new Date().toLocaleTimeString();
+        let response;
+        try {
+          response = await fetch(QUERY, {
+            headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY },
+            cache: 'no-store',
+          });
+        } catch (error) {
+          return show(
+            'down',
+            'CANNOT REACH SUPABASE',
+            'The status page could not reach the relay project. ' +
+              (error && error.message ? error.message : 'Check the school filter.'),
+          );
+        }
+
+        if (response.status === 404) {
+          return show(
+            'setup',
+            'HEARTBEAT NOT SET UP',
+            'Run heartbeat.sql once in the Supabase dashboard SQL editor; the host starts writing the row on its next check.',
+          );
+        }
+        if (response.status === 401 || response.status === 403) {
+          return show(
+            'down',
+            'KEY REJECTED',
+            "Supabase refused the publishable key (HTTP " + response.status + "). The table's read policy may be missing.",
+          );
+        }
+        if (!response.ok) {
+          return show('down', 'SUPABASE ERROR ' + response.status, 'The relay project answered, but not with the heartbeat.');
+        }
+
+        const rows = await response.json();
+        const row = Array.isArray(rows) ? rows[0] : null;
+        if (!row) {
+          return show(
+            'setup',
+            'NO HEARTBEAT YET',
+            'The table exists but the host has never written it. Start the host, or look for [heartbeat] lines in its log.',
+          );
+        }
+
+        const seen = Date.parse(row.seen_at);
+        const age = Number.isFinite(seen) ? Math.max(0, Date.now() - seen) : null;
+        el('seen').textContent =
+          age === null ? String(row.seen_at) : ago(age) + ' - ' + new Date(seen).toLocaleString();
+        el('uptime').textContent = duration(Number(row.uptime_sec));
+        el('build').textContent = row.build || '-';
+        el('protocol').textContent = row.protocol == null ? '-' : 'v' + row.protocol;
+
+        if (age === null) {
+          return show('late', 'HEARTBEAT UNREADABLE', 'The row is there but seen_at could not be read.');
+        }
+        if (age < LIVE_MS) {
+          return show('live', 'LIVE', 'The host is serving right now.');
+        }
+        if (age < LATE_MS) {
+          return show(
+            'late',
+            'LATE',
+            'The last heartbeat is a few minutes old; the host may be restarting, or its connection dropped.',
+          );
+        }
+        show(
+          'down',
+          'OFFLINE',
+          'No heartbeat for ' + ago(age) + '. The laptop is asleep or off, or the host stopped.',
+        );
+      }
+
+      poll();
+      setInterval(poll, 15000);
+    </script>
+  </body>
+</html>

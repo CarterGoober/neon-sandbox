@@ -3,6 +3,8 @@ Read this before a school trip.
 
 WHERE   C:\Users\carte\NeonSandbox   (the copy that actually hosts the game)
 CHECK   http://127.0.0.1:8080/health   should say {"status":"ok",...}
+STATUS  https://cartergoober.github.io/neon-sandbox/status.html
+        (from school: the host's own heartbeat, no login)
 LOG     logs\relay-host.log            (rotates at 2 MB)
 
 START / STOP, TWO WAYS
@@ -21,6 +23,13 @@ START / STOP, TWO WAYS
   The installer is safe to re-run: if the task is already installed and serving,
   it changes nothing.
 
+PULLING UPDATES
+  The host runs THIS folder, not the copy on GitHub. A push changes the repo
+  only. After a change lands:
+    git pull
+  then restart (A or B). A restart on its own reuses the files already here, so
+  a fix that was only pushed is not running yet.
+
 ONE HOST ONLY. Two copies both answering makes the game reconnect in a loop;
 the second one refuses to start and prints which pid to stop.
 
@@ -30,6 +39,44 @@ WHY THE BOOT TASK EXISTS
   installer starts the task and waits for /health AND for the bridge to log that
   it joined its Supabase channel - that second check is what proves SYSTEM has
   network access - and restores the manual host if either one fails.
+
+KEEPING THE MACHINE AWAKE
+  A sleeping laptop takes the game with it: the bridge drops and the page says
+  OFFLINE. While the host is serving with relay credentials it holds a Windows
+  power request (scripts/keep-awake.ps1), so Windows will not idle-sleep or
+  hibernate on its own. The display may still turn off. Nothing needs to be
+  installed: the helper starts and stops with the server, and Windows drops the
+  request when the process exits, even if the host was killed.
+
+  Closing the lid is a separate setting, and an app's power request cannot
+  override it. If this laptop runs with the lid shut, run this once as
+  administrator (the undo is the same line with 1 instead of 0):
+    powercfg /setacvalueindex SCHEME_CURRENT 4f971e89-eebd-4455-a8de-9e59040e7347 5ca83367-6e45-459f-a27b-476b1d01c936 0
+    powercfg /setactive SCHEME_CURRENT
+
+  Start > Sleep still sleeps, as it should: that is a person asking for sleep.
+
+CHECKING THE HOST FROM SCHOOL
+  The server rewrites one row in public.heartbeat every minute: the time, the
+  release, the protocol and its uptime. This page reads it with the same
+  publishable key the game page ships, so there is no login and nothing to
+  install:
+    https://cartergoober.github.io/neon-sandbox/status.html
+
+  LIVE is a heartbeat under three minutes old. LATE is a few minutes, usually a
+  restart or a dropped connection. OFFLINE is older than that: the laptop is
+  asleep or off, or the host stopped. The release in the row should match the
+  build tag in the game page.
+
+  "HEARTBEAT NOT SET UP" means the table does not exist yet. Run heartbeat.sql
+  once in the dashboard SQL editor. It is a separate table from keepalive: that
+  one proves the database was read, this one proves the host is alive. The row
+  holds only a timestamp, the release and the protocol; the publishable key can
+  write it, so it proves the host ran, not who wrote it.
+
+  The heartbeat write also lands as database activity, so it helps the
+  keepalive below, but the keepalive read is still the check that reports
+  whether the free project is actually protected.
 
 HOW IT WORKS
   The page at https://cartergoober.github.io/neon-sandbox/ reaches this machine
@@ -47,7 +94,6 @@ KEEPING THE FREE SUPABASE PROJECT AWAKE
     ... "keepalive":{"state":"ok","detail":"queried public.keepalive"}
 
   "state":"failing" means it is not working, and "detail" says why.
-
   With no table, the check lists the Storage buckets instead. That is only a
   heartbeat: Supabase defines inactivity as too little USER DATABASE activity
   ("a few user requests to the database each day"), and does not document a
@@ -95,7 +141,8 @@ LIMITS OF THE FREE RELAY
   allowed hostname would lift both limits - see diag.html.
 
 IF SCHOOL SHOWS OFFLINE
-  1. Is this machine on and is /health ok? If not, start it (A or B above).
-  2. Hard refresh the page: GitHub Pages caches index.html for a few minutes.
-  3. Supabase pauses a free project after about a week idle - open the project
+  1. Open status.html above. OFFLINE or LATE means this machine, not the school.
+  2. If the machine is reachable, is /health ok? If not, start it (A or B above).
+  3. Hard refresh the page: GitHub Pages caches index.html for a few minutes.
+  4. Supabase pauses a free project after about a week idle - open the project
      dashboard to wake it.
