@@ -27,7 +27,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BUILD_ID } from '../src/shared/build';
+import { RELEASE } from './release';
 import { PROTOCOL_VERSION } from '../src/shared/protocol';
 
 const FIRST_CHECK_MS = 5_000;
@@ -267,7 +267,7 @@ export function startKeepalive(env: NodeJS.ProcessEnv = process.env): () => void
         body: JSON.stringify({
           id: 1,
           seen_at: at,
-          build: BUILD_ID,
+          build: RELEASE,
           protocol: PROTOCOL_VERSION,
           uptime_sec: Math.round(process.uptime()),
         }),
@@ -291,7 +291,7 @@ export function startKeepalive(env: NodeJS.ProcessEnv = process.env): () => void
       announce({
         state: 'failing',
         lastAt: beat.lastAt,
-        detail: `could not reach Supabase (${(error as Error).message}`,
+        detail: `could not reach Supabase (${(error as Error).message})`,
       });
     }
   };

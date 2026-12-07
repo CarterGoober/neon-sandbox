@@ -24,11 +24,20 @@ START / STOP, TWO WAYS
   it changes nothing.
 
 PULLING UPDATES
-  The host runs THIS folder, not the copy on GitHub. A push changes the repo
-  only. After a change lands:
-    git pull
-  then restart (A or B). A restart on its own reuses the files already here, so
-  a fix that was only pushed is not running yet.
+  The host runs THIS folder, not the copy on GitHub, and at every start it
+  fetches the branch it is on and fast-forwards to it. A pushed commit
+  therefore loads on the next restart (A or B) without a manual pull.
+
+  It is deliberately timid: a fast-forward is the only update it will take. If
+  the folder has its own commits, edited tracked files or a diverged branch,
+  git refuses and the host starts from the files already here, logging
+  "git pull: not a fast-forward". No network at boot is fine too: it logs
+  "git pull: skipped" and starts normally. The result is one log line:
+    logs\relay-host.log   ->   "git pull: ffc7546d -> 1a2b3c4d"
+
+  A manual `git pull` still works for taking a change without a restart.
+  Pulling brings code only: if a commit adds a dependency, run npm install
+  before the restart, or the server will not start.
 
 ONE HOST ONLY. Two copies both answering makes the game reconnect in a loop;
 the second one refuses to start and prints which pid to stop.

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   appendFileSync,
   existsSync,
@@ -239,6 +239,76 @@ async function supervise() {
   }
 }
 
+/**
+ * Fast-forwards the checkout the host runs from, so a pushed fix loads on the
+ * next restart without anyone typing `git pull` on the machine.
+ *
+ * Only a fast-forward is accepted. This runs unattended - usually as SYSTEM -
+ * so it must never create a merge, rebase or discard local work: if the branch
+ * has diverged or a tracked file was edited, git refuses, the refusal is logged
+ * and the host starts from the copy on disk. A missing Git or no network at
+ * boot is treated the same way: an update is a convenience, never a reason to
+ * stay offline.
+ */
+function pullFastForward() {
+  const run = (args) =>
+    execFileSync(
+      'git',
+      [
+        // The boot task runs as SYSTEM in a folder owned by the user, which Git
+        // treats as dubious ownership and refuses; trust exactly this checkout.
+        '-c',
+        `safe.directory=${root.replace(/\\/g, '/')}`,
+        ...args,
+      ],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 20_000,
+        windowsHide: true,
+        // Never sit at a credential prompt: nobody is watching this process.
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      },
+    ).trim();
+  const reason = (error) => {
+    const text = String(error?.stderr || error?.message || error);
+    const line = text.split(/\r?\n/).find((entry) => entry.trim());
+    return (line ?? 'unknown error').trim().slice(0, 200);
+  };
+
+  try {
+    const branch = run(['rev-parse', '--abbrev-ref', 'HEAD']);
+    if (!branch || branch === 'HEAD') {
+      log('git pull: skipped, the checkout is not on a branch');
+      return;
+    }
+    // Pull the branch this checkout tracks, not a guess at "main": the host's
+    // copy is whatever branch it was cloned on, and its local name need not
+    // match the remote one. No upstream means no safe guess, so leave it alone.
+    const upstream = run(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
+    const slash = upstream.indexOf('/');
+    if (slash <= 0) {
+      log(`git pull: skipped, ${branch} has no upstream branch`);
+      return;
+    }
+    const before = run(['rev-parse', '--short=8', 'HEAD']);
+    run(['fetch', '--quiet', '--no-tags', upstream.slice(0, slash), upstream.slice(slash + 1)]);
+    try {
+      run(['merge', '--quiet', '--ff-only', 'FETCH_HEAD']);
+    } catch (error) {
+      // Local commits, edited tracked files or a diverged branch: leave the
+      // checkout exactly as it is and say why.
+      log(`git pull: not a fast-forward, keeping ${before} (${reason(error)})`);
+      return;
+    }
+    const after = run(['rev-parse', '--short=8', 'HEAD']);
+    log(after === before ? `git pull: already at ${after}` : `git pull: ${before} -> ${after}`);
+  } catch (error) {
+    log(`git pull: skipped (${reason(error)})`);
+  }
+}
+
+pullFastForward();
 if (relayConfigured) start('bridge', bridgeArgs);
 else log('no SUPABASE_URL/SUPABASE_KEY in .relay.env: direct-tunnel play only, no relay bridge');
 
