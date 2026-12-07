@@ -107,7 +107,11 @@ function start(name, args) {
   job.child = child;
   job.startedAt = Date.now();
   job.healthy = false;
+  job.lastLine = '';
   jobs.set(name, job);
+  // A fresh process is not a wedged one: this is the clock the grace below
+  // reads, and a restart must not inherit the previous one's strike count.
+  unhealthyTicks = 0;
   log(`${name} started (pid ${child.pid})`);
 
   const forward = (stream, label) => {
@@ -117,7 +121,12 @@ function start(name, args) {
       buffer += chunk;
       const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() ?? '';
-      for (const line of lines) if (line.trim()) log(`${label} ${line}`);
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        // Kept so a give-up line can say what the child last managed to print.
+        job.lastLine = line.trim().slice(0, 300);
+        log(`${label} ${line}`);
+      }
     });
   };
   forward(child.stdout, '|');
@@ -131,6 +140,9 @@ function start(name, args) {
     // A crash loop should back off instead of hammering the machine.
     const wait = Math.min(30_000, 2_000 * job.restarts);
     log(`${name} exited (${signal ?? code}); restarting in ${Math.round(wait / 1000)}s`);
+    if (job.restarts === 5) {
+      log(`${name} has failed ${job.restarts} times; last output was: ${job.lastLine || '(none)'}`);
+    }
     setTimeout(() => {
       if (jobs.get(name)?.child === null) start(name, args);
     }, wait);
@@ -154,6 +166,14 @@ async function health() {
 
 let unhealthyTicks = 0;
 let announced = false;
+/**
+ * How long a freshly spawned child gets before /health is believed. tsx compiles
+ * the server before it listens, which took 8-11 s on an idle machine and longer
+ * with a few node processes running; without this grace a slow boot looked like
+ * a wedged server and was killed, three times in a row, which is what turned a
+ * restart into a four-minute outage.
+ */
+const START_GRACE_MS = 60_000;
 
 async function supervise() {
   const job = jobs.get('server');
@@ -180,6 +200,9 @@ async function supervise() {
     return;
   }
 
+  // Our child, still inside its boot window: it is not wedged, it is starting.
+  if (!job.healthy && Date.now() - job.startedAt < START_GRACE_MS) return;
+
   if (up) {
     unhealthyTicks = 0;
     if (!job.healthy) {
@@ -195,7 +218,11 @@ async function supervise() {
   // Three bad polls in a row (about 30 s) and the process is wedged, not busy.
   unhealthyTicks++;
   if (unhealthyTicks >= 3 && job.child) {
-    log(`server is not answering /health after ${unhealthyTicks} checks; restarting it`);
+    log(
+      `server is not answering /health after ${unhealthyTicks} checks ` +
+        `(up ${Math.round((Date.now() - job.startedAt) / 1000)}s); restarting it`,
+    );
+    log(`last output before the restart: ${job.lastLine || '(none)'}`);
     unhealthyTicks = 0;
     job.child.kill();
   }
